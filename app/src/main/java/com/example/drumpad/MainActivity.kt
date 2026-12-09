@@ -650,7 +650,7 @@ private fun TopBar(
         }
 
         BarButton(
-            if (vm.isPlaying) "Playing" else "Play",
+            if (vm.isPlaying) "Pause" else "Play",
             Color(0xFF3B82F6), active = vm.isPlaying, onClick = { vm.togglePlay() }
         ) {
             Icon(
@@ -1833,6 +1833,8 @@ private fun ParamSlider(
 
 // ------------------------------------------------------------------ backing track
 
+private fun clock(ms: Long): String = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
+
 @Composable
 private fun TrackDialog(vm: DrumViewModel, onClose: () -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1854,6 +1856,27 @@ private fun TrackDialog(vm: DrumViewModel, onClose: () -> Unit) {
                         Text(if (vm.trackName != null) "Change MP3" else "Load MP3")
                     }
                     if (vm.trackName != null) OutlinedButton(onClick = { vm.clearTrack() }) { Text("Remove") }
+                }
+
+                if (vm.trackName != null) {
+                    // While dragging, show the finger position; seek once on release.
+                    var drag by remember { mutableStateOf<Float?>(null) }
+                    val length = vm.durationMs.coerceAtLeast(1L).toFloat()
+                    val shown = drag?.toLong() ?: vm.positionMs
+                    Text("${clock(shown)} / ${clock(vm.durationMs)}", color = Cream, fontSize = 13.sp)
+                    Slider(
+                        value = shown.toFloat().coerceIn(0f, length),
+                        onValueChange = { drag = it },
+                        onValueChangeFinished = { drag?.let { vm.seekTo(it.toLong()) }; drag = null },
+                        valueRange = 0f..length,
+                        enabled = !vm.isRecording && vm.durationMs > 0
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.togglePlay() }, enabled = !vm.isRecording) {
+                            Text(if (vm.isPlaying) "Pause" else "Play")
+                        }
+                        OutlinedButton(onClick = { vm.restart() }, enabled = !vm.isRecording) { Text("Restart") }
+                    }
                 }
 
                 Text("Track volume  ${(vm.trackVolume * 100).roundToInt()}%", color = Cream, fontSize = 13.sp)

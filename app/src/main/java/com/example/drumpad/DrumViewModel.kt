@@ -265,11 +265,53 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     var bluetoothOutput by mutableStateOf(false)
         private set
 
+    /** Where playback is (or will resume from), in ms. */
+    var positionMs by mutableStateOf(0L)
+        private set
+    /** Length of the loaded track in ms, 0 when unknown. */
+    var durationMs by mutableStateOf(0L)
+        private set
+    private var playFrom = 0L
+    @Volatile private var playClock = 0L
+    @Volatile private var playGeneration = 0
+
+    private fun readDuration(): Long {
+        val ex = android.media.MediaExtractor()
+        return try {
+            ex.setDataSource(trackFile.path)
+            (0 until ex.trackCount).map { ex.getTrackFormat(it) }
+                .firstOrNull { it.containsKey(android.media.MediaFormat.KEY_DURATION) }
+                ?.getLong(android.media.MediaFormat.KEY_DURATION)?.div(1000) ?: 0L
+        } catch (e: Exception) { 0L } finally { ex.release() }
+    }
+
+    private fun currentPosition(): Long {
+        if (playClock == 0L) return playFrom
+        val p = playFrom + SystemClock.elapsedRealtime() - playClock - backing.latencyMs
+        return p.coerceIn(playFrom, if (durationMs > 0) maxOf(durationMs, playFrom) else Long.MAX_VALUE)
+    }
+
+    fun seekTo(ms: Long) {
+        if (isRecording) return
+        val wasPlaying = isPlaying
+        stopAllPlayback()
+        positionMs = ms.coerceIn(0L, (durationMs - 500).coerceAtLeast(0L))
+        if (wasPlaying) togglePlay()
+    }
+
+    fun restart() {
+        if (isRecording) return
+        stopAllPlayback()
+        positionMs = 0L
+        togglePlay()
+    }
+
     private val keepAlive = OutputKeepAlive(app) { bt -> mainHandler.post { bluetoothOutput = bt } }
 
     init {
         backing.volume = trackVolume
         if (trackFile.exists()) trackName = prefs.getString("track_name", null)
+        if (trackName != null) durationMs = readDuration()
     }
 
     /** Call from the activity's onStart / onStop. */
@@ -316,7 +358,10 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
                 tmp.renameTo(trackFile)
                 val name = queryName(uri) ?: "backing track"
                 prefs.edit().putString("track_name", name).apply()
-                withContext(Dispatchers.Main) { trackName = name; trackStatus = "Loaded $name" }
+                val length = readDuration()
+                withContext(Dispatchers.Main) {
+                    trackName = name; durationMs = length; positionMs = 0L; trackStatus = "Loaded $name"
+                }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) { trackStatus = e.message ?: "Couldn't load that file" }
             }
@@ -329,6 +374,8 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().remove("track_name").apply()
         trackName = null
         trackStatus = ""
+        durationMs = 0L
+        positionMs = 0L
     }
 
     fun updateTrackVolume(v: Float) { trackVolume = v.coerceIn(0f, 1f); backing.volume = trackVolume }
@@ -336,8 +383,11 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     fun setSyncOffset(ms: Int) { syncOffsetMs = ms.coerceIn(-300, 500) }
     fun saveSyncOffset() { prefs.edit().putInt("sync_offset", syncOffsetMs).apply() }
 
-    /** Plays/stops only the backing track (no drum recording needed). */
+    /** Stops playback and recording; a playing song keeps its position so it can resume. */
     private fun stopAllPlayback() {
+        if (isPlaying) positionMs = currentPosition()
+        playGeneration++
+        playClock = 0L
         playJob?.cancel()
         backing.stop()
         isPlaying = false
@@ -348,10 +398,10 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
      * Starts the song and returns the elapsedRealtime at which it began sounding,
      * or the current time if there is no song / it failed to start.
      */
-    private suspend fun startBacking(): Long {
+    private suspend fun startBacking(startMs: Long = 0L): Long {
         if (trackName == null || !trackFile.exists()) return SystemClock.elapsedRealtime()
         val started = CompletableDeferred<Long>()
-        backing.start(trackFile, { t -> started.complete(t) }, { started.complete(-1L) })
+        backing.start(trackFile, startMs, { t -> started.complete(t) }, { started.complete(-1L) })
         val t = started.await()
         if (t < 0) {
             withContext(Dispatchers.Main) { trackStatus = "Couldn't play that file" }
@@ -1541,6 +1591,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
             backing.stop()
         } else {
             stopAllPlayback()
+            positionMs = 0L
             recorded.clear()
             recordStart = SystemClock.elapsedRealtime()
             isRecording = true
@@ -1554,7 +1605,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Plays the recorded drums together with the backing track; with no recording it just plays the song. */
+    /** Play / pause: the backing track plus any recorded drums, from [positionMs]. */
     fun togglePlay() {
         if (isPlaying) {
             stopAllPlayback()
@@ -1564,20 +1615,41 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         val events = recorded.toList()
         val hasTrack = trackName != null
         if (events.isEmpty() && !hasTrack) return
+        val from = positionMs
+        val generation = ++playGeneration
+        playFrom = from
+        playClock = 0L
         isPlaying = true
         playJob = scope.launch {
+            var ticker: Job? = null
             try {
-                val start = startBacking()
+                val start = startBacking(from)
+                if (generation != playGeneration) return@launch
+                playClock = start
+                ticker = launch {
+                    while (generation == playGeneration) {
+                        positionMs = currentPosition()
+                        delay(100)
+                    }
+                }
                 val lead = playbackLeadMs()
                 for ((t, id, v) in events) {
-                    val wait = t + lead - (SystemClock.elapsedRealtime() - start)
+                    if (t < from) continue
+                    val wait = t - from + lead - (SystemClock.elapsedRealtime() - start)
                     if (wait > 0) delay(wait)
                     fire(id, v)
                 }
                 if (hasTrack) while (backing.isPlaying) delay(100) // let the song finish
+                ticker.cancel()
+                if (generation == playGeneration) positionMs = 0L // finished: rewind
             } finally {
-                backing.stop()
-                isPlaying = false
+                ticker?.cancel()
+                // An old job must not stop the playback that replaced it (seek / restart).
+                if (generation == playGeneration) {
+                    backing.stop()
+                    playClock = 0L
+                    isPlaying = false
+                }
             }
         }
     }

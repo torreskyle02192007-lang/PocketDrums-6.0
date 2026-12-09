@@ -37,24 +37,31 @@ class BackingTrack {
      * @param onStarted elapsedRealtime of the moment playback began, or -1 if it failed
      * @param onEnded   called once when the song ends, is stopped, or fails (any thread)
      */
-    fun start(file: File, onStarted: (Long) -> Unit, onEnded: () -> Unit) {
+    fun start(file: File, startMs: Long = 0L, onStarted: (Long) -> Unit, onEnded: () -> Unit) {
         stop()
-        session = Session(file, onStarted, onEnded).also { it.start() }
+        session = Session(file, startMs, onStarted, onEnded).also { it.start() }
     }
 
     fun stop() {
-        session?.alive = false
+        session?.halt()
         session = null
     }
 
     private inner class Session(
         val file: File,
+        val startMs: Long,
         val onStarted: (Long) -> Unit,
         val onEnded: () -> Unit
     ) : Thread("backing-track") {
 
         @Volatile var alive = true
         @Volatile private var track: AudioTrack? = null
+
+        /** Silences queued audio at once, so seeking never overlaps the old position. */
+        fun halt() {
+            alive = false
+            try { track?.pause(); track?.flush() } catch (e: Exception) { }
+        }
 
         fun applyVolume() {
             try { track?.setVolume(volume) } catch (e: Exception) { }
@@ -75,6 +82,8 @@ class BackingTrack {
                 }
                 if (idx < 0 || fmt == null) return
                 extractor.selectTrack(idx)
+                val startUs = startMs * 1000
+                if (startUs > 0) extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
                 codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME)!!)
                 codec.configure(fmt, null, null, 0)
@@ -112,16 +121,20 @@ class BackingTrack {
                             ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         }
                         o >= 0 -> {
-                            if (info.size > 0) {
+                            // After a seek, drop the audio that comes before the requested time.
+                            val early = (startUs - info.presentationTimeUs).coerceAtLeast(0L)
+                            val skip = (early * sr / 1_000_000 * 2 * ch).coerceAtMost(info.size.toLong()).toInt()
+                            val size = info.size - skip
+                            if (size > 0) {
                                 if (track == null) track = buildTrack(sr, ch)
                                 val t = track ?: return
                                 val out = codec.getOutputBuffer(o)!!
-                                if (scratch.size < info.size) scratch = ByteArray(info.size)
-                                out.position(info.offset)
-                                out.get(scratch, 0, info.size)
+                                if (scratch.size < size) scratch = ByteArray(size)
+                                out.position(info.offset + skip)
+                                out.get(scratch, 0, size)
                                 var off = 0
-                                while (off < info.size && alive) {
-                                    val w = t.write(scratch, off, info.size - off) // blocks when the buffer is full
+                                while (off < size && alive) {
+                                    val w = t.write(scratch, off, size - off) // blocks when the buffer is full
                                     if (w < 0) return
                                     off += w
                                     // Not playing yet: stop filling once ~120 ms is queued, then go.
@@ -133,7 +146,7 @@ class BackingTrack {
                                         onStarted(SystemClock.elapsedRealtime())
                                     }
                                 }
-                                framesWritten += info.size / (2 * ch)
+                                framesWritten += size / (2 * ch)
                             }
                             codec.releaseOutputBuffer(o, false)
                             if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
