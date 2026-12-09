@@ -80,6 +80,16 @@ whether it builds up, stays steady or fades out, a "natural feel" option (uneven
 pads roll (snares, toms, kicks, hi-hats, cymbals). The ROLL button on the left edge turns rolling on and off.
 GHOST and ACCENT now sit in a slim column on the left edge, so they no longer cover any pads.
 
+## 3D cymbals
+Cymbals tilt away from where you hit them and swing back with a damped wobble, with moving light across the metal
+and shimmer rings from the strike point. Harder hits move more; crashes move most, the ride less, closed hi-hat
+barely. Closing the hi-hat stops an open hi-hat from swinging. Switch it off under Settings > Look ("3D cymbal motion").
+
+## Side buttons
+GHOST, ACCENT and ROLL live in a slim column next to the kit. Under **Settings > Side buttons** you can hide the whole
+column, show or hide each button, move it to the left or right edge, and make the buttons smaller.
+Settings also has shortcuts to the Dynamics and Roll menus.
+
 ## Custom WAV sounds
 Open the sound menu (the menu icon), pick a pad, and tap **Load WAV**. Any PCM/float .wav works
 (8/16/24/32-bit, mono or stereo, any sample rate; the first 8 seconds are used). The sound is

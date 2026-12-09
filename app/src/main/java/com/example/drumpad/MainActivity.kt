@@ -23,6 +23,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -132,6 +134,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.hypot
 
 class MainActivity : ComponentActivity() {
 
@@ -256,6 +259,8 @@ fun DrumApp(vm: DrumViewModel) {
             rollOpen = rollOpen,
             onRollClose = { panel = Panel.NONE },
             onOpenSounds = { panel = Panel.SOUNDS },
+            onOpenDynamics = { panel = Panel.DYNAMICS },
+            onOpenRoll = { panel = Panel.ROLL },
             onOpenLayout = { panel = Panel.LAYOUT },
             onOpenLook = { panel = Panel.LOOK },
             onOpenTrack = { panel = Panel.NONE; trackOpen = true },
@@ -310,6 +315,8 @@ private fun KitArea(
     rollOpen: Boolean,
     onRollClose: () -> Unit,
     onOpenSounds: () -> Unit,
+    onOpenDynamics: () -> Unit,
+    onOpenRoll: () -> Unit,
     onOpenLayout: () -> Unit,
     onOpenLook: () -> Unit,
     onOpenTrack: () -> Unit,
@@ -319,7 +326,7 @@ private fun KitArea(
 ) {
     Box(modifier) {
         Row(Modifier.fillMaxSize()) {
-            ModifierRail(vm)
+            if (!vm.railRight) ModifierRail(vm)
             DrumKitView(
                 vm = vm,
                 onPadHit = onPadHit,
@@ -332,6 +339,7 @@ private fun KitArea(
                     end = if (layoutOpen) LayoutPanelWidth else if (lookOpen) LookPanelWidth else 0.dp
                 )
             )
+            if (vm.railRight) ModifierRail(vm)
         }
         AnimatedVisibility(
             visible = panelOpen,
@@ -382,6 +390,8 @@ private fun KitArea(
                 vm = vm,
                 onClose = onSettingsClose,
                 onOpenSounds = onOpenSounds,
+                onOpenDynamics = onOpenDynamics,
+                onOpenRoll = onOpenRoll,
                 onOpenLayout = onOpenLayout,
                 onOpenLook = onOpenLook,
                 onOpenTrack = onOpenTrack,
@@ -483,30 +493,34 @@ fun LogoMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
 /** Slim column on the left edge, next to the kit (not on top of the pads): GHOST, ACCENT and the ROLL switch. */
 @Composable
 private fun ModifierRail(vm: DrumViewModel) {
+    if (!vm.railOn || !(vm.railGhost || vm.railAccent || vm.railRoll)) return
+    val bh = if (vm.railSmall) 50.dp else 66.dp
     Column(
         Modifier
             .fillMaxHeight()
-            .width(78.dp)
+            .width(if (vm.railSmall) 66.dp else 78.dp)
             .background(Color(0xFF0A0D13))
             .padding(horizontal = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(if (vm.railSmall) 8.dp else 12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        HoldButton("GHOST", vm.ghostHeld, Color(0xFF7DD3FC), Modifier.fillMaxWidth().height(66.dp)) { vm.ghostHeld = it }
-        HoldButton("ACCENT", vm.accentHeld, Ember, Modifier.fillMaxWidth().height(66.dp)) { vm.accentHeld = it }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(66.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (vm.rollEnabled) RollRose.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f))
-                .border(1.dp, if (vm.rollEnabled) RollRose else Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
-                .clickable { vm.updateRollEnabled(!vm.rollEnabled) },
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("ROLL", color = if (vm.rollEnabled) RollRose else Color(0xFFE5E7EB), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text(if (vm.rollEnabled) "on" else "off", color = Muted, fontSize = 10.sp)
+        if (vm.railGhost) HoldButton("GHOST", vm.ghostHeld, Color(0xFF7DD3FC), Modifier.fillMaxWidth().height(bh)) { vm.ghostHeld = it }
+        if (vm.railAccent) HoldButton("ACCENT", vm.accentHeld, Ember, Modifier.fillMaxWidth().height(bh)) { vm.accentHeld = it }
+        if (vm.railRoll) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(bh)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (vm.rollEnabled) RollRose.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, if (vm.rollEnabled) RollRose else Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
+                    .clickable { vm.updateRollEnabled(!vm.rollEnabled) },
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("ROLL", color = if (vm.rollEnabled) RollRose else Color(0xFFE5E7EB), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(if (vm.rollEnabled) "on" else "off", color = Muted, fontSize = 10.sp)
+                }
             }
         }
     }
@@ -724,10 +738,49 @@ private fun SettingsRow(title: String, subtitle: String, color: Color, onClick: 
 }
 
 @Composable
+private fun ToggleRow(title: String, subtitle: String, checked: Boolean, color: Color, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = Muted, fontSize = 11.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = color, checkedThumbColor = Cream)
+        )
+    }
+}
+
+/** A row of mutually exclusive choices. */
+@Composable
+private fun Segmented(options: List<String>, selected: Int, color: Color, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEachIndexed { i, name ->
+            val on = i == selected
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (on) color.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f))
+                    .border(1.dp, if (on) color else Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                    .clickable { onSelect(i) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(name, color = if (on) color else Color(0xFFE5E7EB), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsPanel(
     vm: DrumViewModel,
     onClose: () -> Unit,
     onOpenSounds: () -> Unit,
+    onOpenDynamics: () -> Unit,
+    onOpenRoll: () -> Unit,
     onOpenLayout: () -> Unit,
     onOpenLook: () -> Unit,
     onOpenTrack: () -> Unit,
@@ -769,6 +822,35 @@ private fun SettingsPanel(
             SectionLabel("Kit")
             SettingsRow("Look", "Colors, labels, pictures, stage", LookPink, onOpenLook)
             SettingsRow("Layout", "Move, resize, add or remove pads", Sky, onOpenLayout)
+
+            SectionLabel("Playing")
+            SettingsRow("Dynamics", "Touch strength, ghost notes, accents", Sky, onOpenDynamics)
+            SettingsRow("Roll", "Hold a pad to roll: speed, loudness, which pads", RollRose, onOpenRoll)
+
+            SectionLabel("Side buttons")
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                ToggleRow("Show side buttons", "Hide them to give the kit the whole screen", vm.railOn, Ember) { vm.updateRailOn(it) }
+                if (vm.railOn) {
+                    ToggleRow("GHOST", "Hold to play quiet ghost notes", vm.railGhost, Color(0xFF7DD3FC)) { vm.updateRailGhost(it) }
+                    ToggleRow("ACCENT", "Hold to play full-force hits", vm.railAccent, Ember) { vm.updateRailAccent(it) }
+                    ToggleRow("ROLL", "Quick on/off switch for rolling", vm.railRoll, RollRose) { vm.updateRailRoll(it) }
+                    Spacer(Modifier.height(6.dp))
+                    Text("Side", color = Muted, fontSize = 11.sp)
+                    Segmented(listOf("Left", "Right"), if (vm.railRight) 1 else 0, Ember) { vm.updateRailRight(it == 1) }
+                    Spacer(Modifier.height(4.dp))
+                    Text("Button size", color = Muted, fontSize = 11.sp)
+                    Segmented(listOf("Normal", "Small"), if (vm.railSmall) 1 else 0, Ember) { vm.updateRailSmall(it == 1) }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
 
             SectionLabel("Audio")
             SettingsRow(
@@ -1033,6 +1115,26 @@ private fun pickPad(pads: List<Pad>, pos: Offset, s: Float, offX: Float, offY: F
     return best
 }
 
+/** Animated state of one cymbal: tilt in two axes (degrees), a ripple from the strike point, and where/how hard it was hit. */
+private class CymbalMotion {
+    val tiltX = Animatable(0f)
+    val tiltY = Animatable(0f)
+    val ripple = Animatable(1f)
+    var sx = 0f
+    var sy = 0f
+    var vel = 1f
+}
+
+/** How far (degrees) a full-force hit tips each kind of cymbal. */
+private fun cymbalAmp(t: PadType): Float = when (t) {
+    PadType.CRASH, PadType.CRASH2 -> 11f
+    PadType.SPLASH -> 9f
+    PadType.RIDE -> 7f
+    PadType.OPEN_HAT -> 5f
+    PadType.CLOSED_HAT -> 2f
+    else -> 6f
+}
+
 @Composable
 private fun DrumKitView(
     vm: DrumViewModel,
@@ -1044,6 +1146,8 @@ private fun DrumKitView(
 ) {
     val flashes = remember { HashMap<Int, Animatable<Float, AnimationVector1D>>() }
     fun flashOf(id: Int) = flashes.getOrPut(id) { Animatable(0f) }
+    val motions = remember { HashMap<Int, CymbalMotion>() }
+    fun motionOf(id: Int) = motions.getOrPut(id) { CymbalMotion() }
     val onHit by rememberUpdatedState(onPadHit)
     val onSelect by rememberUpdatedState(onEditSelect)
     val density = LocalDensity.current
@@ -1056,6 +1160,38 @@ private fun DrumKitView(
                 val f = flashOf(id)
                 f.snapTo(1f)
                 f.animateTo(0f, tween(240, easing = FastOutSlowInEasing))
+            }
+            val hitPad = vm.pads.getOrNull(id)
+            if (vm.cymbal3d && hitPad != null && hitPad.isCymbal) {
+                val m = motionOf(id)
+                val (sx, sy) = vm.strikeOf(id)
+                val v = vm.strikeVelOf(id)
+                m.sx = sx
+                m.sy = sy
+                m.vel = v
+                val amp = cymbalAmp(hitPad.type) * (0.35f + 0.65f * v)
+                // The edge nearest the strike dips; a damped spring swings it back, overshooting a few times.
+                launch {
+                    m.tiltX.snapTo((m.tiltX.value + sy * amp).coerceIn(-18f, 18f))
+                    m.tiltX.animateTo(0f, spring(dampingRatio = 0.16f, stiffness = 90f))
+                }
+                launch {
+                    m.tiltY.snapTo((m.tiltY.value - sx * amp).coerceIn(-18f, 18f))
+                    m.tiltY.animateTo(0f, spring(dampingRatio = 0.16f, stiffness = 90f))
+                }
+                launch {
+                    m.ripple.snapTo(0f)
+                    m.ripple.animateTo(1f, tween(750, easing = LinearOutSlowInEasing))
+                }
+            }
+            // Closing the hi-hat stops an open hi-hat from swinging
+            if (hitPad != null && hitPad.type == PadType.CLOSED_HAT) {
+                vm.pads.filter { it.type == PadType.OPEN_HAT }.forEach { open ->
+                    motions[open.id]?.let { m ->
+                        launch { m.tiltX.animateTo(0f, tween(90)) }
+                        launch { m.tiltY.animateTo(0f, tween(90)) }
+                    }
+                }
             }
         }
     }
@@ -1117,6 +1253,7 @@ private fun DrumKitView(
                     pad = pad,
                     flash = flashOf(pad.id),
                     rimFlash = if (pad.rimId >= 0) flashOf(pad.rimId) else null,
+                    motion = if (vm.cymbal3d && pad.isCymbal) motionOf(pad.id) else null,
                     skin = vm.skins[pad.id],
                     modifier = Modifier
                         .offset {
@@ -1193,6 +1330,13 @@ private fun DrumKitView(
                                 val hit = vm.pads[id]
                                 if (hit.rimId >= 0 && dist[0] >= DrumKit.RIM_START) id = hit.rimId
                                 val vel = vm.padVelocity(TouchInfo.pressure, TouchInfo.size)
+                                vm.pads.getOrNull(id)?.let { tp ->
+                                    vm.noteStrike(
+                                        id,
+                                        ((pos.x - (offX + tp.cx * s)) / (tp.r * s)).coerceIn(-1f, 1f),
+                                        ((pos.y - (offY + tp.cy * s)) / (tp.r * s)).coerceIn(-1f, 1f)
+                                    )
+                                }
                                 vm.hit(id, vel)
                                 onHit(id)
                                 if (vm.rollAllowed(id)) {
@@ -1239,6 +1383,7 @@ private fun PadView(
     pad: Pad,
     flash: Animatable<Float, AnimationVector1D>,
     rimFlash: Animatable<Float, AnimationVector1D>?,
+    motion: CymbalMotion?,
     skin: PadSkin?,
     modifier: Modifier
 ) {
@@ -1253,6 +1398,11 @@ private fun PadView(
             val k = 1f - 0.08f * flash.value
             scaleX = k
             scaleY = k
+            if (motion != null) {
+                rotationX = motion.tiltX.value
+                rotationY = motion.tiltY.value
+                cameraDistance = 14f * density
+            }
         }
     ) {
         val r = size.minDimension / 2f
@@ -1285,6 +1435,38 @@ private fun PadView(
             if (skin != null) paint.setShadowLayer(r * 0.05f, 0f, 0f, 0xDD000000.toInt()) else paint.clearShadowLayer()
             drawIntoCanvas {
                 it.nativeCanvas.drawText(pad.shown, c.x, c.y + r * 0.6f, paint)
+            }
+        }
+
+        if (motion != null) {
+            val circle = Path().apply { addOval(Rect(c, r)) }
+            // light slides across the metal as it tilts: bright on one side, darker on the other
+            val tx = (motion.tiltX.value / 12f).coerceIn(-1f, 1f)
+            val ty = (motion.tiltY.value / 12f).coerceIn(-1f, 1f)
+            val mag = min(1f, hypot(tx, ty))
+            if (mag > 0.02f) {
+                val shine = Offset(c.x - ty * r * 0.55f, c.y + tx * r * 0.55f)
+                val shade = Offset(2f * c.x - shine.x, 2f * c.y - shine.y)
+                clipPath(circle) {
+                    drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.40f * mag), Color.Transparent), center = shine, radius = r * 0.9f), r, c)
+                    drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.28f * mag), Color.Transparent), center = shade, radius = r * 0.9f), r, c)
+                }
+            }
+            // two shimmer rings spreading from the strike point
+            val rp = motion.ripple.value
+            if (rp < 1f) {
+                val origin = Offset(c.x + motion.sx * r * 0.7f, c.y + motion.sy * r * 0.7f)
+                clipPath(circle) {
+                    for (j in 0..1) {
+                        val q = (rp - j * 0.18f).coerceIn(0f, 1f)
+                        if (q > 0f && q < 1f) {
+                            drawCircle(
+                                Color.White.copy(alpha = 0.35f * (1f - q) * (0.3f + 0.7f * motion.vel)),
+                                r * 1.3f * q, origin, style = Stroke(r * 0.025f)
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -2168,6 +2350,18 @@ private fun LookPanel(
                 IconButton(onClick = onClose) {
                     Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                 }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("3D cymbal motion", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Cymbals tilt, wobble and shimmer when hit", fontSize = 11.sp, color = Muted)
+                }
+                Switch(
+                    checked = vm.cymbal3d,
+                    onCheckedChange = { vm.updateCymbal3d(it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = Ember, checkedThumbColor = Cream)
+                )
             }
 
             SectionLabel("Kit themes")

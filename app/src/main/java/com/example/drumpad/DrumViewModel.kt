@@ -588,6 +588,43 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- playing ----------
 
+    // ---------- 3D cymbal motion: where and how hard each pad was last struck ----------
+
+    var cymbal3d by mutableStateOf(prefs.getBoolean("cymbal3d", true))
+        private set
+    fun updateCymbal3d(on: Boolean) { cymbal3d = on; prefs.edit().putBoolean("cymbal3d", on).apply() }
+
+    private val pendingStrike = ConcurrentHashMap<Int, Pair<Float, Float>>()
+    private val strikes = ConcurrentHashMap<Int, Pair<Float, Float>>()
+    private val strikeVels = ConcurrentHashMap<Int, Float>()
+
+    /** The touch layer reports where on pad [id] the finger landed, as -1..1 from its centre. */
+    fun noteStrike(id: Int, nx: Float, ny: Float) { pendingStrike[id] = nx to ny }
+    fun strikeOf(id: Int): Pair<Float, Float> = strikes[id] ?: (0f to 0f)
+    fun strikeVelOf(id: Int): Float = strikeVels[id] ?: 1f
+
+    // ---------- side buttons (GHOST / ACCENT / ROLL): what shows, where, how big ----------
+
+    var railOn by mutableStateOf(prefs.getBoolean("rail_on", true))
+        private set
+    var railGhost by mutableStateOf(prefs.getBoolean("rail_ghost", true))
+        private set
+    var railAccent by mutableStateOf(prefs.getBoolean("rail_accent", true))
+        private set
+    var railRoll by mutableStateOf(prefs.getBoolean("rail_roll", true))
+        private set
+    var railRight by mutableStateOf(prefs.getBoolean("rail_right", false))
+        private set
+    var railSmall by mutableStateOf(prefs.getBoolean("rail_small", false))
+        private set
+
+    fun updateRailOn(on: Boolean) { railOn = on; prefs.edit().putBoolean("rail_on", on).apply() }
+    fun updateRailGhost(on: Boolean) { railGhost = on; prefs.edit().putBoolean("rail_ghost", on).apply() }
+    fun updateRailAccent(on: Boolean) { railAccent = on; prefs.edit().putBoolean("rail_accent", on).apply() }
+    fun updateRailRoll(on: Boolean) { railRoll = on; prefs.edit().putBoolean("rail_roll", on).apply() }
+    fun updateRailRight(on: Boolean) { railRight = on; prefs.edit().putBoolean("rail_right", on).apply() }
+    fun updateRailSmall(on: Boolean) { railSmall = on; prefs.edit().putBoolean("rail_small", on).apply() }
+
     // ---------- roll: hold a pad and it keeps playing ----------
 
     var rollEnabled by mutableStateOf(prefs.getBoolean("roll_on", true))
@@ -680,6 +717,13 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         engine.trigger(id, vel)
         val midiVel = (gains[id] * master * vel * 127f).roundToInt().coerceIn(0, 127)
         if (midiVel > 0) midi.hit(pad.type, midiVel) // mixer volume and touch strength also scale MIDI velocity
+        // Hits that did not come from a touch (roll, playback, preview) strike near the last spot, with a little drift.
+        val spot = pendingStrike.remove(id) ?: strikes[id]?.let { p ->
+            (p.first * 0.7f + (Random.nextFloat() - 0.5f) * 0.5f).coerceIn(-1f, 1f) to
+                (p.second * 0.7f + (Random.nextFloat() - 0.5f) * 0.5f).coerceIn(-1f, 1f)
+        } ?: ((Random.nextFloat() - 0.5f) to (Random.nextFloat() - 0.5f))
+        strikes[id] = spot
+        strikeVels[id] = vel
         hits.tryEmit(id)
     }
 
