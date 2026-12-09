@@ -463,7 +463,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     /** 0 = every hit full volume, 1 = lightest taps are very quiet. */
     var touchStrength by mutableStateOf(prefs.getFloat("touch_str", 0.7f).coerceIn(0f, 1f))
         private set
-    /** What the screen is reporting, shown in the Sounds menu so you can tell if it works on your phone. */
+    /** What the screen is reporting, shown in the Dynamics panel so you can tell if it works on your phone. */
     var touchSource by mutableStateOf("waiting for taps")
         private set
 
@@ -543,8 +543,10 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     /** Held-down modifier buttons on the kit. */
     var ghostHeld by mutableStateOf(false)
     var accentHeld by mutableStateOf(false)
-    /** Velocity of the last pad hit, shown in the Sounds menu. */
+    /** Velocity of the last pad hit, shown in the Dynamics panel. */
     var lastHitText by mutableStateOf("")
+        private set
+    var lastVel by mutableStateOf(0f)
         private set
 
     init { engine.setDynamicTimbre(softTimbre) }
@@ -571,6 +573,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
             accentHeld -> 1f
             else -> touchVelocity(pressure, size)
         }
+        lastVel = v
         lastHitText = "Last hit: ${(v * 127f).roundToInt()} / 127" + if (ghostHeld) " (ghost)" else if (accentHeld) " (accent)" else ""
         return v
     }

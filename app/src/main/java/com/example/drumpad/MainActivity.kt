@@ -187,7 +187,7 @@ object TouchInfo {
 
 // ------------------------------------------------------------------ screen
 
-private enum class Panel { NONE, SOUNDS, MIXER, LAYOUT, METRO, LOOK, SETTINGS }
+private enum class Panel { NONE, SOUNDS, MIXER, LAYOUT, METRO, LOOK, SETTINGS, DYNAMICS }
 
 @Composable
 fun DrumApp(vm: DrumViewModel) {
@@ -206,6 +206,7 @@ fun DrumApp(vm: DrumViewModel) {
     val metroOpen = panel == Panel.METRO
     val lookOpen = panel == Panel.LOOK
     val settingsOpen = panel == Panel.SETTINGS
+    val dynamicsOpen = panel == Panel.DYNAMICS
 
     Column(
         Modifier
@@ -218,9 +219,11 @@ fun DrumApp(vm: DrumViewModel) {
             mixerOpen = mixerOpen,
             metroOpen = metroOpen,
             settingsOpen = settingsOpen,
+            dynamicsOpen = dynamicsOpen,
             onMixer = { toggle(Panel.MIXER) },
             onMetro = { toggle(Panel.METRO) },
-            onSettings = { toggle(Panel.SETTINGS) }
+            onSettings = { toggle(Panel.SETTINGS) },
+            onDynamics = { toggle(Panel.DYNAMICS) }
         )
         if (trackOpen) TrackDialog(vm = vm, onClose = { trackOpen = false })
         KitArea(
@@ -243,6 +246,8 @@ fun DrumApp(vm: DrumViewModel) {
             onLookClose = { panel = Panel.NONE },
             settingsOpen = settingsOpen,
             onSettingsClose = { panel = Panel.NONE },
+            dynamicsOpen = dynamicsOpen,
+            onDynamicsClose = { panel = Panel.NONE },
             onOpenSounds = { panel = Panel.SOUNDS },
             onOpenLayout = { panel = Panel.LAYOUT },
             onOpenLook = { panel = Panel.LOOK },
@@ -293,6 +298,8 @@ private fun KitArea(
     onLookClose: () -> Unit,
     settingsOpen: Boolean,
     onSettingsClose: () -> Unit,
+    dynamicsOpen: Boolean,
+    onDynamicsClose: () -> Unit,
     onOpenSounds: () -> Unit,
     onOpenLayout: () -> Unit,
     onOpenLook: () -> Unit,
@@ -314,7 +321,7 @@ private fun KitArea(
                 end = if (layoutOpen) LayoutPanelWidth else if (lookOpen) LookPanelWidth else 0.dp
             )
         )
-        if (!(panelOpen || layoutOpen || mixerOpen || metroOpen || lookOpen || settingsOpen)) {
+        if (!(panelOpen || layoutOpen || mixerOpen || metroOpen || lookOpen || settingsOpen)) { // also shown while the Dynamics panel is open
             Row(
                 Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -377,6 +384,14 @@ private fun KitArea(
                 onOpenTrack = onOpenTrack,
                 onResetSounds = onResetSounds
             )
+        }
+        AnimatedVisibility(
+            visible = dynamicsOpen,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut()
+        ) {
+            DynamicsPanel(vm = vm, onClose = onDynamicsClose)
         }
         AnimatedVisibility(
             visible = metroOpen,
@@ -510,9 +525,11 @@ private fun TopBar(
     mixerOpen: Boolean,
     metroOpen: Boolean,
     settingsOpen: Boolean,
+    dynamicsOpen: Boolean,
     onMixer: () -> Unit,
     onMetro: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onDynamics: () -> Unit
 ) {
     val recording = vm.isRecording
     val pulse by rememberInfiniteTransition(label = "rec").animateFloat(
@@ -552,6 +569,18 @@ private fun TopBar(
                         drawLine(Color(0xFF22C55E), Offset(x, size.height * 0.1f), Offset(x, size.height * 0.9f),
                             strokeWidth = 2.5f, cap = StrokeCap.Round)
                         drawCircle(Cream, w * 0.1f, Offset(x, size.height * (0.7f - 0.2f * i)))
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            BarButton("Dynamics", Sky, active = dynamicsOpen || vm.ghostHeld || vm.accentHeld, onClick = onDynamics) {
+                Canvas(Modifier.size(18.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    for (i in 0 until 4) {
+                        val x = w * (0.14f + 0.24f * i)
+                        val top = h * (0.8f - 0.2f * i)
+                        drawLine(Sky, Offset(x, h * 0.92f), Offset(x, top), strokeWidth = 3f, cap = StrokeCap.Round)
                     }
                 }
             }
@@ -696,6 +725,131 @@ private fun SettingsPanel(
             SectionLabel("Reset")
             OutlinedButton(onClick = onResetSounds, modifier = Modifier.fillMaxWidth()) {
                 Text("Reset all sounds to synth", color = Color(0xFFF59E0B))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DynamicsPanel(vm: DrumViewModel, onClose: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(340.dp)
+            .pointerInput(Unit) { detectTapGestures { } }, // swallow touches so pads underneath don't fire
+        color = PanelBg,
+        shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+    ) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Dynamics", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Touch strength, ghost notes, accents", fontSize = 12.sp, color = Muted)
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+
+            // live meter of the last hit, so you can tune the settings below while tapping pads
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(vm.lastVel.coerceIn(0.02f, 1f))
+                            .fillMaxHeight()
+                            .background(if (vm.lastVel < vm.ghostLevel + 0.05f) Sky else Ember)
+                    )
+                }
+                Text(
+                    if (vm.lastHitText.isEmpty()) "Tap a pad to see its velocity" else vm.lastHitText,
+                    fontSize = 11.sp, color = Muted
+                )
+            }
+
+            // Touch strength
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Touch strength", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Hard taps sound loud, light taps sound soft", fontSize = 11.sp, color = Muted)
+                    }
+                    Switch(
+                        checked = vm.touchOn,
+                        onCheckedChange = { vm.updateTouchOn(it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = Ember, checkedThumbColor = Cream)
+                    )
+                }
+                if (vm.touchOn) {
+                    ParamSlider(
+                        label = "Effect", valueText = "${(vm.touchStrength * 100).roundToInt()}%",
+                        value = vm.touchStrength, range = 0f..1f,
+                        onChange = { vm.updateTouchStrength(it) },
+                        onDone = { vm.saveTouchStrength() }
+                    )
+                    ParamSlider(
+                        label = "Curve", valueText = when {
+                            vm.touchCurve < 0.4f -> "needs harder hits"
+                            vm.touchCurve > 0.6f -> "loud more easily"
+                            else -> "linear"
+                        },
+                        value = vm.touchCurve, range = 0f..1f,
+                        onChange = { vm.updateTouchCurve(it) },
+                        onDone = { vm.saveTouchCurve() }
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Darker tone for soft hits", color = Color.White, fontSize = 13.sp)
+                            Text("Soft hits get shorter and duller, not only quieter", fontSize = 11.sp, color = Muted)
+                        }
+                        Switch(
+                            checked = vm.softTimbre,
+                            onCheckedChange = { vm.updateSoftTimbre(it) },
+                            colors = SwitchDefaults.colors(checkedTrackColor = Ember, checkedThumbColor = Cream)
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Screen reports: ${vm.touchSource}", fontSize = 11.sp, color = Muted, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { vm.resetTouchCalibration() }) { Text("Relearn", fontSize = 12.sp) }
+                    }
+                    if (vm.lastHitText.isNotEmpty()) Text(vm.lastHitText, fontSize = 11.sp, color = Muted)
+                }
+            }
+
+            // Ghost notes
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("Ghost notes and accents", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Hold GHOST (bottom left of the kit) to play any pad as a quiet ghost note, or ACCENT for a full-force hit, while your other hand plays.", fontSize = 11.sp, color = Muted)
+                ParamSlider(
+                    label = "Ghost note level", valueText = "${(vm.ghostLevel * 100).roundToInt()}%",
+                    value = vm.ghostLevel, range = 0.1f..0.6f,
+                    onChange = { vm.updateGhostLevel(it) },
+                    onDone = { vm.saveGhostLevel() }
+                )
             }
         }
     }
@@ -1235,81 +1389,6 @@ private fun CustomizePanel(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(12.dp).clip(CircleShape).background(pad.color))
                 Text(pad.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-            }
-
-            // Touch strength
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.05f))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Touch strength", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Hard taps sound loud, light taps sound soft", fontSize = 11.sp, color = Muted)
-                    }
-                    Switch(
-                        checked = vm.touchOn,
-                        onCheckedChange = { vm.updateTouchOn(it) },
-                        colors = SwitchDefaults.colors(checkedTrackColor = Ember, checkedThumbColor = Cream)
-                    )
-                }
-                if (vm.touchOn) {
-                    ParamSlider(
-                        label = "Effect", valueText = "${(vm.touchStrength * 100).roundToInt()}%",
-                        value = vm.touchStrength, range = 0f..1f,
-                        onChange = { vm.updateTouchStrength(it) },
-                        onDone = { vm.saveTouchStrength() }
-                    )
-                    ParamSlider(
-                        label = "Curve", valueText = when {
-                            vm.touchCurve < 0.4f -> "needs harder hits"
-                            vm.touchCurve > 0.6f -> "loud more easily"
-                            else -> "linear"
-                        },
-                        value = vm.touchCurve, range = 0f..1f,
-                        onChange = { vm.updateTouchCurve(it) },
-                        onDone = { vm.saveTouchCurve() }
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Darker tone for soft hits", color = Color.White, fontSize = 13.sp)
-                            Text("Soft hits get shorter and duller, not only quieter", fontSize = 11.sp, color = Muted)
-                        }
-                        Switch(
-                            checked = vm.softTimbre,
-                            onCheckedChange = { vm.updateSoftTimbre(it) },
-                            colors = SwitchDefaults.colors(checkedTrackColor = Ember, checkedThumbColor = Cream)
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Screen reports: ${vm.touchSource}", fontSize = 11.sp, color = Muted, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { vm.resetTouchCalibration() }) { Text("Relearn", fontSize = 12.sp) }
-                    }
-                    if (vm.lastHitText.isNotEmpty()) Text(vm.lastHitText, fontSize = 11.sp, color = Muted)
-                }
-            }
-
-            // Ghost notes
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.05f))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text("Ghost notes and accents", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("Hold GHOST (bottom left of the kit) to play any pad as a quiet ghost note, or ACCENT for a full-force hit, while your other hand plays.", fontSize = 11.sp, color = Muted)
-                ParamSlider(
-                    label = "Ghost note level", valueText = "${(vm.ghostLevel * 100).roundToInt()}%",
-                    value = vm.ghostLevel, range = 0.1f..0.6f,
-                    onChange = { vm.updateGhostLevel(it) },
-                    onDone = { vm.saveGhostLevel() }
-                )
             }
 
             // Custom WAV sound
