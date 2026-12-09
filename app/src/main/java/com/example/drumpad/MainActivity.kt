@@ -1010,7 +1010,7 @@ private fun CustomizePanel(
                     }
                     Switch(
                         checked = vm.touchOn,
-                        onCheckedChange = { vm.setTouchOn(it) },
+                        onCheckedChange = { vm.changeTouchOn(it) },
                         colors = SwitchDefaults.colors(checkedTrackColor = Ember, checkedThumbColor = Cream)
                     )
                 }
@@ -1018,7 +1018,7 @@ private fun CustomizePanel(
                     ParamSlider(
                         label = "Effect", valueText = "${(vm.touchStrength * 100).roundToInt()}%",
                         value = vm.touchStrength, range = 0f..1f,
-                        onChange = { vm.setTouchStrength(it) },
+                        onChange = { vm.changeTouchStrength(it) },
                         onDone = { vm.saveTouchStrength() }
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1234,7 +1234,7 @@ private fun MetronomePanel(vm: DrumViewModel, onClose: () -> Unit) {
             ParamSlider(
                 label = "Tempo", valueText = "${vm.metroBpm} BPM",
                 value = vm.metroBpm.toFloat(), range = 30f..250f,
-                onChange = { vm.setMetroBpm(it.roundToInt()) },
+                onChange = { vm.changeMetroBpm(it.roundToInt()) },
                 onDone = { }
             )
 
@@ -1250,7 +1250,7 @@ private fun MetronomePanel(vm: DrumViewModel, onClose: () -> Unit) {
                 for (n in 1..8) {
                     FilterChip(
                         selected = vm.metroBeats == n,
-                        onClick = { vm.setMetroBeats(n) },
+                        onClick = { vm.changeMetroBeats(n) },
                         label = { Text("$n", fontSize = 13.sp) }
                     )
                 }
@@ -1259,7 +1259,7 @@ private fun MetronomePanel(vm: DrumViewModel, onClose: () -> Unit) {
             ParamSlider(
                 label = "Click volume", valueText = "${(vm.metroVolume * 100).roundToInt()}%",
                 value = vm.metroVolume, range = 0f..1f,
-                onChange = { vm.setMetroVolume(it) },
+                onChange = { vm.changeMetroVolume(it) },
                 onDone = { vm.saveMetroVolume() }
             )
 

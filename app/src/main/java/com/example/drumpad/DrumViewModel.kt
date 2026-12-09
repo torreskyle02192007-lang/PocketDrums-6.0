@@ -234,21 +234,21 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         metroBeat = -1
     }
 
-    fun setMetroBpm(v: Int) {
+    fun changeMetroBpm(v: Int) {
         metroBpm = v.coerceIn(METRO_MIN, METRO_MAX)
         metronome.bpm = metroBpm
         prefs.edit().putInt("metro_bpm", metroBpm).apply()
     }
 
-    fun nudgeMetroBpm(delta: Int) = setMetroBpm(metroBpm + delta)
+    fun nudgeMetroBpm(delta: Int) = changeMetroBpm(metroBpm + delta)
 
-    fun setMetroBeats(n: Int) {
+    fun changeMetroBeats(n: Int) {
         metroBeats = n.coerceIn(1, 8)
         metronome.beats = metroBeats
         prefs.edit().putInt("metro_beats", metroBeats).apply()
     }
 
-    fun setMetroVolume(v: Float) {
+    fun changeMetroVolume(v: Float) {
         metroVolume = v.coerceIn(0f, 1f)
         metronome.volume = metroVolume
     }
@@ -265,7 +265,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         while (tapTimes.size > 5) tapTimes.removeAt(0)
         if (tapTimes.size >= 2) {
             val avg = (tapTimes.last() - tapTimes.first()).toDouble() / (tapTimes.size - 1)
-            if (avg > 0) setMetroBpm((60000.0 / avg).roundToInt())
+            if (avg > 0) changeMetroBpm((60000.0 / avg).roundToInt())
         }
     }
 
@@ -286,12 +286,12 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     private var sHi = 0f
     private var touchCount = 0
 
-    fun setTouchOn(on: Boolean) {
+    fun changeTouchOn(on: Boolean) {
         touchOn = on
         prefs.edit().putBoolean("touch_on", on).apply()
     }
 
-    fun setTouchStrength(v: Float) {
+    fun changeTouchStrength(v: Float) {
         touchStrength = v.coerceIn(0f, 1f)
     }
 
