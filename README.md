@@ -43,6 +43,17 @@ Tap **LAYOUT** in the top bar. The kit shrinks to make room for the editor panel
 Everything is saved automatically. Pads are silent while the editor is open. Added pads send the General MIDI
 note for their type (same notes as the factory pads) and appear in the Sounds and Mixer menus.
 
+## Look (colors and labels)
+Tap **LOOK** in the top bar. The kit shrinks to the left of the panel so you can watch the changes live.
+- **Kit themes:** one tap recolors every pad and the stage (Classic, Neon, Ocean, Sunset, Forest, Mono, Candy).
+  *Classic* brings back the original colors and keeps your custom labels.
+- **Per pad:** tap a pad on the kit (or a chip) and change its **Rim** and **Drum head** color (cymbals have a band color).
+  Pick a swatch or drag the Hue / Saturation / Brightness bars.
+- **Label:** rename the text painted on the pad (max 12 characters) or switch it off. Text turns dark on light drum heads.
+- **Stage:** spotlight glow and mat color.
+- **Reset this pad's look** / **Reset all looks** go back to the factory colors. Layout and sounds are not touched.
+Everything is saved automatically. Pads you add in the layout editor can be restyled too, and *Reset layout* keeps your colors.
+
 ## Mixer (volume knobs)
 Tap **MIXER** in the top bar. There is one knob per drum/cymbal plus a MASTER knob.
 Drag a knob up/down to change its volume live; tap it to hear the pad. Levels are saved,
@@ -53,3 +64,12 @@ Open the sound menu (the menu icon), pick a pad, and tap **Load WAV**. Any PCM/f
 (8/16/24/32-bit, mono or stereo, any sample rate; the first 8 seconds are used). The sound is
 copied into the app, so it stays after you delete the original file. Pitch, Decay (shortens),
 Tone and Volume still work on the loaded sound. **Use synth** (or Reset) goes back to the built-in sound.
+
+## Backing track (MP3) and Bluetooth
+Tap **Track**, then **Load MP3** (MP3/AAC/OGG/FLAC/WAV all work; it is copied into the app and streamed, not loaded into memory).
+- **Play** starts the song together with your recorded drums, or just the song if nothing is recorded.
+- **Rec** starts the song too, so you drum along; the song's first sound is time zero for the recording.
+- **Bluetooth:** while a Bluetooth output is connected an inaudible keep-alive stream stops the headphones from sleeping,
+  so the first hit is no longer swallowed or late. Recorded hits are shifted back by the output delay so they line up with
+  the song on playback; fine-tune with the **Bluetooth sync** slider. Live playing over Bluetooth still has the
+  headphones' own 100-250 ms delay, which only wired/USB audio removes.

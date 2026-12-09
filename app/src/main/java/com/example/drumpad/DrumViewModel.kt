@@ -13,10 +13,12 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -47,7 +49,8 @@ data class Pad(
     val shown: String = label,   // text painted on the pad
     val rimId: Int = -1,         // pad id fired when the outer rim of this pad is hit (-1 = none)
     val hidden: Boolean = false, // true = no drawing / no own touch area (rim zones of another pad)
-    val enabled: Boolean = true  // false = removed from the kit (can be restored)
+    val enabled: Boolean = true, // false = removed from the kit (can be restored)
+    val showText: Boolean = true // false = no label painted on the pad
 )
 
 /** Look and default size used when a pad of this type is added to the kit. */
@@ -86,6 +89,9 @@ object DrumKit {
     /** Touches beyond this fraction of a drum's radius (the rim and tension ring) hit its rim zone. */
     const val RIM_START = 0.84f
 
+    val DEFAULT_SPOT = Color(0xFFFF7A3D)
+    val DEFAULT_MAT = Color(0xFF151A22)
+
     val DEFAULT_COUNT: Int = defaults.size
     const val MAX_PADS = 40
     const val MIN_R = 60f
@@ -121,6 +127,56 @@ object DrumKit {
             PadType.TOM_LOW -> PadStyle("LOW TOM", Color(0xFFC084FC), false, dark, 105f)
         }
     }
+}
+
+/** A whole-kit colour scheme. [factory] = the original colours (colors is only used for the preview dots). */
+class LookTheme(
+    val name: String,
+    val colors: List<Color>,
+    val head: Color,
+    val spot: Color,
+    val mat: Color,
+    val factory: Boolean = false
+)
+
+object LookThemes {
+    val all: List<LookTheme> = listOf(
+        LookTheme(
+            "Classic",
+            listOf(Color(0xFFEF6C3A), Color(0xFFD81F3A), Color(0xFF22C55E), Color(0xFF3B82F6)),
+            Color(0xFF6B6459), DrumKit.DEFAULT_SPOT, DrumKit.DEFAULT_MAT, factory = true
+        ),
+        LookTheme(
+            "Neon",
+            listOf(Color(0xFF00F5D4), Color(0xFFFF2E93), Color(0xFFFEE440), Color(0xFF9B5DE5), Color(0xFF00BBF9), Color(0xFF72EFDD)),
+            Color(0xFF1B1B2F), Color(0xFFFF2E93), Color(0xFF0E0F1E)
+        ),
+        LookTheme(
+            "Ocean",
+            listOf(Color(0xFF38BDF8), Color(0xFF22D3EE), Color(0xFF2DD4BF), Color(0xFF60A5FA), Color(0xFF818CF8)),
+            Color(0xFF1E3A5F), Color(0xFF22D3EE), Color(0xFF0F1B2A)
+        ),
+        LookTheme(
+            "Sunset",
+            listOf(Color(0xFFFF7A3D), Color(0xFFF43F5E), Color(0xFFFBBF24), Color(0xFFE11D48), Color(0xFFFB923C)),
+            Color(0xFF5A2A2A), Color(0xFFFB7185), Color(0xFF1F1418)
+        ),
+        LookTheme(
+            "Forest",
+            listOf(Color(0xFF22C55E), Color(0xFF84CC16), Color(0xFF10B981), Color(0xFFA3E635), Color(0xFF16A34A)),
+            Color(0xFF3B4A32), Color(0xFF4ADE80), Color(0xFF121A14)
+        ),
+        LookTheme(
+            "Mono",
+            listOf(Color(0xFFE5E7EB), Color(0xFF9CA3AF), Color(0xFFD1D5DB), Color(0xFF6B7280)),
+            Color(0xFF3A3F47), Color.White, Color(0xFF15171B)
+        ),
+        LookTheme(
+            "Candy",
+            listOf(Color(0xFFF472B6), Color(0xFFA78BFA), Color(0xFF67E8F9), Color(0xFFFDE68A), Color(0xFFFCA5A5)),
+            Color(0xFFD8C8F0), Color(0xFFF472B6), Color(0xFF1E1A2B)
+        )
+    )
 }
 
 class DrumViewModel(app: Application) : AndroidViewModel(app) {
@@ -166,6 +222,123 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     var isPlaying by mutableStateOf(false)
         private set
 
+    // ---------- backing track (mp3) + Bluetooth ----------
+
+    private val backing = BackingTrack()
+    private val trackFile: File get() = File(appCtx.filesDir, "backing_track.bin")
+
+    /** Display name of the loaded backing track, null when none. */
+    var trackName by mutableStateOf<String?>(null)
+        private set
+    var trackStatus by mutableStateOf("")
+        private set
+    var trackVolume by mutableStateOf(prefs.getFloat("track_vol", 0.8f).coerceIn(0f, 1f))
+        private set
+    /** Manual sync trim in ms (added to the automatic Bluetooth estimate when recording over the song). */
+    var syncOffsetMs by mutableIntStateOf(prefs.getInt("sync_offset", 0).coerceIn(-300, 500))
+        private set
+    /** Latency the system reports for the current output (0 when unknown). */
+    var autoLatencyMs by mutableIntStateOf(0)
+        private set
+    var bluetoothOutput by mutableStateOf(false)
+        private set
+
+    private val keepAlive = OutputKeepAlive(app) { bt -> mainHandler.post { bluetoothOutput = bt } }
+
+    init {
+        backing.volume = trackVolume
+        if (trackFile.exists()) trackName = prefs.getString("track_name", null)
+    }
+
+    /** Call from the activity's onStart / onStop. */
+    fun onForeground() = keepAlive.start()
+    fun onBackground() {
+        stopMetronome()
+        stopAllPlayback()
+        keepAlive.stop()
+    }
+
+    fun loadTrack(uri: Uri) {
+        trackStatus = "Loading..."
+        scope.launch {
+            try {
+                stopAllPlayback()
+                val tmp = File(appCtx.filesDir, "backing_track.tmp")
+                appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                    tmp.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > MAX_TRACK_BYTES) throw IllegalArgumentException("File too big (max 150 MB)")
+                            out.write(buf, 0, n)
+                        }
+                    }
+                } ?: throw IllegalArgumentException("Can't open that file")
+                // Make sure Android can actually decode it before replacing the old one.
+                val ex = android.media.MediaExtractor()
+                val ok = try {
+                    ex.setDataSource(tmp.path)
+                    (0 until ex.trackCount).any {
+                        ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+                    }
+                } finally { ex.release() }
+                if (!ok) { tmp.delete(); throw IllegalArgumentException("That file has no playable audio") }
+                trackFile.delete()
+                tmp.renameTo(trackFile)
+                val name = queryName(uri) ?: "backing track"
+                prefs.edit().putString("track_name", name).apply()
+                withContext(Dispatchers.Main) { trackName = name; trackStatus = "Loaded $name" }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { trackStatus = e.message ?: "Couldn't load that file" }
+            }
+        }
+    }
+
+    fun clearTrack() {
+        stopAllPlayback()
+        trackFile.delete()
+        prefs.edit().remove("track_name").apply()
+        trackName = null
+        trackStatus = ""
+    }
+
+    fun setTrackVolume(v: Float) { trackVolume = v.coerceIn(0f, 1f); backing.volume = trackVolume }
+    fun saveTrackVolume() { prefs.edit().putFloat("track_vol", trackVolume).apply() }
+    fun setSyncOffset(ms: Int) { syncOffsetMs = ms.coerceIn(-300, 500) }
+    fun saveSyncOffset() { prefs.edit().putInt("sync_offset", syncOffsetMs).apply() }
+
+    /** Plays/stops only the backing track (no drum recording needed). */
+    private fun stopAllPlayback() {
+        playJob?.cancel()
+        backing.stop()
+        isPlaying = false
+        isRecording = false
+    }
+
+    /**
+     * Starts the song and returns the elapsedRealtime at which it began sounding,
+     * or the current time if there is no song / it failed to start.
+     */
+    private suspend fun startBacking(): Long {
+        if (trackName == null || !trackFile.exists()) return SystemClock.elapsedRealtime()
+        val started = CompletableDeferred<Long>()
+        backing.start(trackFile, { t -> started.complete(t) }, { started.complete(-1L) })
+        val t = started.await()
+        if (t < 0) {
+            withContext(Dispatchers.Main) { trackStatus = "Couldn't play that file" }
+            return SystemClock.elapsedRealtime()
+        }
+        val lat = backing.latencyMs
+        withContext(Dispatchers.Main) { autoLatencyMs = lat }
+        return t
+    }
+
+    /** How late the song is heard compared with when it was written; hits are timed against what the player heard. */
+    private fun heardDelayMs(): Long = if (trackName != null) (backing.latencyMs + syncOffsetMs).toLong() else 0L
+
     private val recorded = mutableListOf<Triple<Long, Int, Float>>()
     private var recordStart = 0L
     private var playJob: Job? = null
@@ -190,7 +363,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
                 if (customSnapshot[it.id] != null) {
                     try { samples[it.id] = readSample(it.id) } catch (e: Exception) { }
                 }
-                engine.setSound(it.id, renderPad(it.id, snapshot[it.id], it.type))
+                engine.setSound(it.id, renderPad(it.id, snapshot[it.id]))
             }
         }
     }
@@ -234,21 +407,21 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         metroBeat = -1
     }
 
-    fun changeMetroBpm(v: Int) {
+    fun setMetroBpm(v: Int) {
         metroBpm = v.coerceIn(METRO_MIN, METRO_MAX)
         metronome.bpm = metroBpm
         prefs.edit().putInt("metro_bpm", metroBpm).apply()
     }
 
-    fun nudgeMetroBpm(delta: Int) = changeMetroBpm(metroBpm + delta)
+    fun nudgeMetroBpm(delta: Int) = setMetroBpm(metroBpm + delta)
 
-    fun changeMetroBeats(n: Int) {
+    fun setMetroBeats(n: Int) {
         metroBeats = n.coerceIn(1, 8)
         metronome.beats = metroBeats
         prefs.edit().putInt("metro_beats", metroBeats).apply()
     }
 
-    fun changeMetroVolume(v: Float) {
+    fun setMetroVolume(v: Float) {
         metroVolume = v.coerceIn(0f, 1f)
         metronome.volume = metroVolume
     }
@@ -265,7 +438,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         while (tapTimes.size > 5) tapTimes.removeAt(0)
         if (tapTimes.size >= 2) {
             val avg = (tapTimes.last() - tapTimes.first()).toDouble() / (tapTimes.size - 1)
-            if (avg > 0) changeMetroBpm((60000.0 / avg).roundToInt())
+            if (avg > 0) setMetroBpm((60000.0 / avg).roundToInt())
         }
     }
 
@@ -286,12 +459,12 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     private var sHi = 0f
     private var touchCount = 0
 
-    fun changeTouchOn(on: Boolean) {
+    fun setTouchOn(on: Boolean) {
         touchOn = on
         prefs.edit().putBoolean("touch_on", on).apply()
     }
 
-    fun changeTouchStrength(v: Float) {
+    fun setTouchStrength(v: Float) {
         touchStrength = v.coerceIn(0f, 1f)
     }
 
@@ -346,7 +519,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     /** Called on finger-down. */
     fun hit(id: Int, vel: Float = 1f) {
         fire(id, vel)
-        if (isRecording) recorded.add(Triple(SystemClock.elapsedRealtime() - recordStart, id, vel))
+        if (isRecording) recorded.add(Triple((SystemClock.elapsedRealtime() - recordStart - heardDelayMs()).coerceAtLeast(0L), id, vel))
     }
 
     private fun fire(id: Int, vel: Float = 1f) {
@@ -396,10 +569,9 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     /** Rebuilds the pad's sound from its current params, saves it and plays a preview. */
     fun commit(id: Int, preview: Boolean = true) {
         val p = params[id]
-        val type = pads[id].type
         saveParams(id, p)
         scope.launch {
-            engine.setSound(id, renderPad(id, p, type))
+            engine.setSound(id, renderPad(id, p))
             if (preview) fire(id)
         }
     }
@@ -542,7 +714,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
             .putFloat(k + "cx", cx).putFloat(k + "cy", cy).putFloat(k + "r", r).putBoolean(k + "on", true)
             .putInt("extra_count", id + 1 - DrumKit.DEFAULT_COUNT)
             .apply()
-        scope.launch { engine.setSound(id, renderPad(id, p, type)) }
+        scope.launch { engine.setSound(id, renderPad(id, p)) }
         return id
     }
 
@@ -563,11 +735,12 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         val e = prefs.edit()
         e.putInt("extra_count", 0)
         DrumKit.defaults.forEach {
-            pads[it.id] = it
+            pads[it.id] = withSavedAppearance(it)
             val k = "pad${it.id}_"
             e.remove(k + "cx").remove(k + "cy").remove(k + "r").remove(k + "on")
         }
         e.apply()
+        pads.toList().forEach { if (it.rimId >= 0) syncRim(it.id) }
     }
 
     private fun clearPadPrefs(id: Int) {
@@ -577,7 +750,19 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         e.apply()
     }
 
-    private fun withSavedLayout(p: Pad): Pad {
+    /** Applies the colours / label the user picked in the Look menu (if any) on top of a pad. */
+    private fun withSavedAppearance(p: Pad): Pad {
+        val k = "pad${p.id}_"
+        return p.copy(
+            color = Color(prefs.getInt(k + "acolor", p.color.toArgb())),
+            head = Color(prefs.getInt(k + "ahead", p.head.toArgb())),
+            shown = prefs.getString(k + "ashown", p.shown) ?: p.shown,
+            showText = prefs.getBoolean(k + "atext", true)
+        )
+    }
+
+    private fun withSavedLayout(p0: Pad): Pad {
+        val p = withSavedAppearance(p0)
         val k = "pad${p.id}_"
         return p.copy(
             cx = prefs.getFloat(k + "cx", p.cx),
@@ -608,16 +793,145 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
             )
             pads.add(withSavedLayout(base))
         }
+        pads.toList().forEach { if (it.rimId >= 0) syncRim(it.id) }
+    }
+
+    // ---------- appearance (colours, labels, stage) ----------
+
+    /** Colour of the spotlight glow behind the kit. */
+    var stageSpot by mutableStateOf(Color(prefs.getInt("look_spot", DrumKit.DEFAULT_SPOT.toArgb())))
+        private set
+    /** Colour of the mat the kit sits on. */
+    var stageMat by mutableStateOf(Color(prefs.getInt("look_mat", DrumKit.DEFAULT_MAT.toArgb())))
+        private set
+    /** Bumped when a reset changes values the Look menu's text field is showing. */
+    var lookVersion by mutableIntStateOf(0)
+        private set
+
+    /** A rim zone has no look of its own; it follows the drum it belongs to (it shows up as a mixer knob). */
+    private fun syncRim(id: Int) {
+        val p = pads.getOrNull(id) ?: return
+        if (p.rimId < 0) return
+        val rim = pads.getOrNull(p.rimId) ?: return
+        pads[p.rimId] = rim.copy(color = p.color)
+    }
+
+    /** Rim (drums) / band (cymbals) colour. Live; call [saveLook] when the user lets go. */
+    fun setPadColor(id: Int, c: Color) {
+        val p = pads.getOrNull(id) ?: return
+        pads[id] = p.copy(color = c)
+        syncRim(id)
+    }
+
+    fun setPadHead(id: Int, c: Color) {
+        val p = pads.getOrNull(id) ?: return
+        pads[id] = p.copy(head = c)
+    }
+
+    fun setPadText(id: Int, text: String) {
+        val p = pads.getOrNull(id) ?: return
+        pads[id] = p.copy(shown = text.take(12))
+        saveLook(id)
+    }
+
+    fun setPadTextVisible(id: Int, on: Boolean) {
+        val p = pads.getOrNull(id) ?: return
+        pads[id] = p.copy(showText = on)
+        saveLook(id)
+    }
+
+    fun saveLook(id: Int) {
+        val p = pads.getOrNull(id) ?: return
+        val k = "pad${id}_"
+        prefs.edit()
+            .putInt(k + "acolor", p.color.toArgb())
+            .putInt(k + "ahead", p.head.toArgb())
+            .putString(k + "ashown", p.shown)
+            .putBoolean(k + "atext", p.showText)
+            .apply()
+    }
+
+    private fun defaultLookOf(p: Pad): Pad {
+        val f = DrumKit.defaults.getOrNull(p.id)
+        if (f != null) return p.copy(color = f.color, head = f.head, shown = f.shown, showText = true)
+        val st = DrumKit.styleFor(p.type)
+        return p.copy(color = st.color, head = st.head, shown = p.label, showText = true)
+    }
+
+    private fun clearLookPrefs(e: android.content.SharedPreferences.Editor, id: Int) {
+        val k = "pad${id}_"
+        e.remove(k + "acolor").remove(k + "ahead").remove(k + "ashown").remove(k + "atext")
+    }
+
+    /** Puts one pad's colours and label back to how it came. */
+    fun resetPadLook(id: Int) {
+        val p = pads.getOrNull(id) ?: return
+        pads[id] = defaultLookOf(p)
+        syncRim(id)
+        val e = prefs.edit()
+        clearLookPrefs(e, id)
+        e.apply()
+        lookVersion++
+    }
+
+    /** Every pad, the spotlight and the mat back to the factory look. */
+    fun resetLook() {
+        val e = prefs.edit()
+        pads.toList().forEach {
+            if (it.hidden) return@forEach
+            pads[it.id] = defaultLookOf(it)
+            clearLookPrefs(e, it.id)
+        }
+        pads.toList().forEach { if (it.rimId >= 0) syncRim(it.id) }
+        stageSpot = DrumKit.DEFAULT_SPOT
+        stageMat = DrumKit.DEFAULT_MAT
+        e.remove("look_spot").remove("look_mat")
+        e.apply()
+        lookVersion++
+    }
+
+    /** Recolours the whole kit and the stage. Labels are left alone. */
+    fun applyTheme(t: LookTheme) {
+        if (t.factory) {
+            // keep any custom labels, only the colours go back
+            val labels = pads.toList().associate { it.id to (it.shown to it.showText) }
+            resetLook()
+            labels.forEach { (id, v) ->
+                val p = pads.getOrNull(id) ?: return@forEach
+                if (p.hidden) return@forEach
+                pads[id] = p.copy(shown = v.first, showText = v.second)
+                saveLook(id)
+            }
+            return
+        }
+        var i = 0
+        pads.toList().forEach { p ->
+            if (p.hidden) return@forEach
+            val rim = t.colors[i % t.colors.size]
+            i++
+            val head = if (p.type == PadType.KICK) lerp(t.head, Color.Black, 0.4f) else t.head
+            pads[p.id] = p.copy(color = rim, head = head)
+            syncRim(p.id)
+            saveLook(p.id)
+        }
+        stageSpot = t.spot
+        stageMat = t.mat
+        saveStage()
+    }
+
+    fun setStageSpot(c: Color) { stageSpot = c; saveStage() }
+    fun setStageMat(c: Color) { stageMat = c; saveStage() }
+
+    private fun saveStage() {
+        prefs.edit().putInt("look_spot", stageSpot.toArgb()).putInt("look_mat", stageMat.toArgb()).apply()
     }
 
     // ---------- custom WAV sounds ----------
 
-    // [type] is passed in by callers that run on a background thread: the pads list can still be
-    // empty there while the screen is starting up, so it must not be read from that thread.
-    private fun renderPad(id: Int, p: SoundParams, type: PadType = pads[id].type): ShortArray {
+    private fun renderPad(id: Int, p: SoundParams): ShortArray {
         val sample = samples[id]
         return if (sample != null) DrumSynth.renderSample(sample, p)
-        else DrumSynth.render(type, p)
+        else DrumSynth.render(pads[id].type, p)
     }
 
     /** Loads a .wav picked by the user onto a pad. */
@@ -697,6 +1011,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val MAX_FILE_BYTES = 40 * 1024 * 1024
+        const val MAX_TRACK_BYTES = 150L * 1024 * 1024
         const val METRO_MIN = 30
         const val METRO_MAX = 250
     }
@@ -706,33 +1021,44 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleRecord() {
         if (isRecording) {
             isRecording = false
+            backing.stop()
         } else {
-            playJob?.cancel()
+            stopAllPlayback()
             recorded.clear()
             recordStart = SystemClock.elapsedRealtime()
             isRecording = true
+            if (trackName != null) {
+                // The song's first sound is time zero, so drums and song line up when played back.
+                scope.launch {
+                    val t = startBacking()
+                    if (isRecording) recordStart = t
+                }
+            }
         }
     }
 
+    /** Plays the recorded drums together with the backing track; with no recording it just plays the song. */
     fun togglePlay() {
         if (isPlaying) {
-            playJob?.cancel()
-            isPlaying = false
+            stopAllPlayback()
             return
         }
-        isRecording = false
+        if (isRecording) { isRecording = false; backing.stop() }
         val events = recorded.toList()
-        if (events.isEmpty()) return
+        val hasTrack = trackName != null
+        if (events.isEmpty() && !hasTrack) return
         isPlaying = true
         playJob = scope.launch {
             try {
-                val start = SystemClock.elapsedRealtime()
+                val start = startBacking()
                 for ((t, id, v) in events) {
                     val wait = t - (SystemClock.elapsedRealtime() - start)
                     if (wait > 0) delay(wait)
                     fire(id, v)
                 }
+                if (hasTrack) while (backing.isPlaying) delay(100) // let the song finish
             } finally {
+                backing.stop()
                 isPlaying = false
             }
         }
@@ -766,6 +1092,8 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     /** Runs when the activity is finished for good: stop work and release every AudioTrack. */
     override fun onCleared() {
         playJob?.cancel()
+        backing.stop()
+        keepAlive.stop()
         metronome.stop()
         scope.cancel()
         engine.release()

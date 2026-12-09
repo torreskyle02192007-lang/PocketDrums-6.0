@@ -103,6 +103,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -158,8 +159,13 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.onForeground() // Bluetooth keep-alive
+    }
+
     override fun onStop() {
-        vm.stopMetronome() // no click track left running behind another app
+        vm.onBackground() // no click track / backing track left running behind another app
         super.onStop()
     }
 
@@ -182,6 +188,9 @@ fun DrumApp(vm: DrumViewModel) {
     var mixerOpen by remember { mutableStateOf(false) }
     var layoutOpen by remember { mutableStateOf(false) }
     var metroOpen by remember { mutableStateOf(false) }
+    var trackOpen by remember { mutableStateOf(false) }
+    var lookOpen by remember { mutableStateOf(false) }
+    var lookSel by remember { mutableIntStateOf(8) }
     var editSel by remember { mutableIntStateOf(8) }
 
     Column(
@@ -194,12 +203,16 @@ fun DrumApp(vm: DrumViewModel) {
             vm = vm,
             layoutOpen = layoutOpen,
             metroOpen = metroOpen,
-            onMenu = { panelOpen = !panelOpen; if (panelOpen) { mixerOpen = false; layoutOpen = false; metroOpen = false } },
-            onMixer = { mixerOpen = !mixerOpen; if (mixerOpen) { panelOpen = false; layoutOpen = false; metroOpen = false } },
-            onLayout = { layoutOpen = !layoutOpen; if (layoutOpen) { panelOpen = false; mixerOpen = false; metroOpen = false } },
-            onMetro = { metroOpen = !metroOpen; if (metroOpen) { panelOpen = false; mixerOpen = false; layoutOpen = false } },
+            lookOpen = lookOpen,
+            onMenu = { panelOpen = !panelOpen; if (panelOpen) { mixerOpen = false; layoutOpen = false; metroOpen = false; lookOpen = false } },
+            onMixer = { mixerOpen = !mixerOpen; if (mixerOpen) { panelOpen = false; layoutOpen = false; metroOpen = false; lookOpen = false } },
+            onLayout = { layoutOpen = !layoutOpen; if (layoutOpen) { panelOpen = false; mixerOpen = false; metroOpen = false; lookOpen = false } },
+            onMetro = { metroOpen = !metroOpen; if (metroOpen) { panelOpen = false; mixerOpen = false; layoutOpen = false; lookOpen = false } },
+            onLook = { lookOpen = !lookOpen; if (lookOpen) { panelOpen = false; mixerOpen = false; layoutOpen = false; metroOpen = false } },
+            onTrack = { trackOpen = true },
             onReset = { confirmReset = true }
         )
+        if (trackOpen) TrackDialog(vm = vm, onClose = { trackOpen = false })
         KitArea(
             vm = vm,
             panelOpen = panelOpen,
@@ -214,7 +227,15 @@ fun DrumApp(vm: DrumViewModel) {
             onMixerClose = { mixerOpen = false },
             metroOpen = metroOpen,
             onMetroClose = { metroOpen = false },
-            onPadHit = { id -> if (panelOpen) selected = id },
+            lookOpen = lookOpen,
+            lookSelected = lookSel,
+            onLookSelect = { lookSel = it },
+            onLookClose = { lookOpen = false },
+            onPadHit = { id ->
+                if (panelOpen) selected = id
+                // a rim hit belongs to the drum it sits on
+                if (lookOpen) lookSel = vm.pads.firstOrNull { it.rimId == id }?.id ?: id
+            },
             modifier = Modifier.weight(1f).fillMaxWidth()
         )
     }
@@ -249,6 +270,10 @@ private fun KitArea(
     onMixerClose: () -> Unit,
     metroOpen: Boolean,
     onMetroClose: () -> Unit,
+    lookOpen: Boolean,
+    lookSelected: Int,
+    onLookSelect: (Int) -> Unit,
+    onLookClose: () -> Unit,
     onPadHit: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -260,7 +285,10 @@ private fun KitArea(
             editSelected = editSelected,
             onEditSelect = onEditSelect,
             // While editing, the kit shrinks to the left of the panel so every pad stays reachable.
-            modifier = Modifier.fillMaxSize().padding(end = if (layoutOpen) LayoutPanelWidth else 0.dp)
+            // The Look panel also shrinks the kit so you can watch the colours change.
+            modifier = Modifier.fillMaxSize().padding(
+                end = if (layoutOpen) LayoutPanelWidth else if (lookOpen) LookPanelWidth else 0.dp
+            )
         )
         AnimatedVisibility(
             visible = panelOpen,
@@ -289,6 +317,19 @@ private fun KitArea(
             )
         }
         AnimatedVisibility(
+            visible = lookOpen,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut()
+        ) {
+            LookPanel(
+                vm = vm,
+                selected = lookSelected,
+                onSelect = onLookSelect,
+                onClose = onLookClose
+            )
+        }
+        AnimatedVisibility(
             visible = metroOpen,
             modifier = Modifier.align(Alignment.CenterEnd),
             enter = slideInHorizontally { it } + fadeIn(),
@@ -308,6 +349,8 @@ private fun KitArea(
 }
 
 private val LayoutPanelWidth = 300.dp
+private val LookPanelWidth = 340.dp
+private val LookPink = Color(0xFFF472B6)
 private val Sky = Color(0xFF38BDF8)
 private val Ember = Color(0xFFFF7A3D)
 private val Cream = Color(0xFFF3EBDD)
@@ -315,6 +358,7 @@ private val Ink = Color(0xFF0B0E14)
 private val PanelBg = Color(0xF2111620)
 private val Muted = Color(0xFF9AA3B2)
 private val MetroYellow = Color(0xFFFACC15)
+private val TrackPurple = Color(0xFFA78BFA)
 
 /** Pocket Drums logo mark: a drum head seen from above, with a sound burst in the middle. */
 @Composable
@@ -389,10 +433,13 @@ private fun TopBar(
     vm: DrumViewModel,
     layoutOpen: Boolean,
     metroOpen: Boolean,
+    lookOpen: Boolean,
     onMenu: () -> Unit,
     onMixer: () -> Unit,
     onLayout: () -> Unit,
     onMetro: () -> Unit,
+    onLook: () -> Unit,
+    onTrack: () -> Unit,
     onReset: () -> Unit
 ) {
     val recording = vm.isRecording
@@ -420,6 +467,10 @@ private fun TopBar(
         }
         Spacer(Modifier.width(12.dp))
 
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
         BarButton("Sounds", Ember, onClick = onMenu) {
             Icon(Icons.Default.Menu, contentDescription = "Customize sounds", tint = Cream, modifier = Modifier.size(18.dp))
         }
@@ -469,7 +520,29 @@ private fun TopBar(
                     strokeWidth = 2.2f, cap = StrokeCap.Round)
             }
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        BarButton("Track", TrackPurple, active = vm.trackName != null, onClick = onTrack) {
+            Canvas(Modifier.size(18.dp)) {
+                val w = size.width
+                val h = size.height
+                val c = if (vm.trackName != null) TrackPurple else Cream
+                drawCircle(c, w * 0.17f, Offset(w * 0.3f, h * 0.78f))
+                drawLine(c, Offset(w * 0.46f, h * 0.78f), Offset(w * 0.46f, h * 0.14f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+                drawLine(c, Offset(w * 0.46f, h * 0.14f), Offset(w * 0.86f, h * 0.28f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        BarButton("Look", LookPink, active = lookOpen, onClick = onLook) {
+            Canvas(Modifier.size(18.dp)) {
+                val c = center
+                val rr = size.minDimension * 0.44f
+                drawCircle(LookPink, rr, c, style = Stroke(width = 2.4f))
+                drawCircle(Ember, size.minDimension * 0.09f, Offset(c.x - rr * 0.45f, c.y - rr * 0.2f))
+                drawCircle(Sky, size.minDimension * 0.09f, Offset(c.x + rr * 0.1f, c.y - rr * 0.55f))
+                drawCircle(Color(0xFF22C55E), size.minDimension * 0.09f, Offset(c.x + rr * 0.5f, c.y + rr * 0.1f))
+            }
+        }
+        }
 
         IconButton(onClick = onReset) {
             Icon(Icons.Default.Refresh, contentDescription = "Reset all sounds", tint = Color(0xFFF59E0B))
@@ -480,7 +553,7 @@ private fun TopBar(
             Color(0xFF3B82F6), active = vm.isPlaying, onClick = { vm.togglePlay() }
         ) {
             Icon(
-                Icons.Default.PlayArrow, contentDescription = "Play recording",
+                Icons.Default.PlayArrow, contentDescription = "Play recording and backing track",
                 tint = if (vm.isPlaying) Color(0xFF3B82F6) else Color(0xFF93C5FD),
                 modifier = Modifier.size(20.dp)
             )
@@ -556,13 +629,15 @@ private fun DrumKitView(
             drawRect(Brush.verticalGradient(listOf(Color(0xFF10141D), Color(0xFF07090E))))
             drawRect(
                 Brush.radialGradient(
-                    listOf(Color(0x40FF7A3D), Color.Transparent),
+                    listOf(vm.stageSpot.copy(alpha = 0.25f), Color.Transparent),
                     center = Offset(size.width / 2f, size.height * 0.45f),
                     radius = size.width * 0.5f
                 )
             )
             drawRoundRect(
-                Brush.verticalGradient(listOf(Color(0xFF1A1F29), Color(0xFF0F1218))),
+                Brush.verticalGradient(
+                    listOf(lerp(vm.stageMat, Color.White, 0.04f), lerp(vm.stageMat, Color.Black, 0.30f))
+                ),
                 topLeft = Offset(offX + 110f * s, offY),
                 size = Size(2150f * s, DrumKit.REF_H * s),
                 cornerRadius = CornerRadius(60f * s)
@@ -708,10 +783,20 @@ private fun PadView(
         val c = center
         if (pad.isCymbal) drawCymbal(c, r, pad.color) else drawDrum(c, r, pad.color, pad.head)
 
-        paint.textSize = r * 0.2f
-        paint.color = if (pad.isCymbal) 0xCC2B1608.toInt() else 0xFFFFFFFF.toInt()
-        drawIntoCanvas {
-            it.nativeCanvas.drawText(pad.shown, c.x, c.y + r * 0.6f, paint)
+        if (pad.showText && pad.shown.isNotEmpty()) {
+            paint.textSize = r * 0.2f
+            // long custom names shrink to fit the pad
+            val tw = paint.measureText(pad.shown)
+            if (tw > r * 1.5f) paint.textSize = paint.textSize * (r * 1.5f / tw)
+            val headLum = pad.head.red * 0.299f + pad.head.green * 0.587f + pad.head.blue * 0.114f
+            paint.color = when {
+                pad.isCymbal -> 0xCC2B1608.toInt()
+                headLum > 0.6f -> 0xFF14161B.toInt() // light heads get dark text
+                else -> 0xFFFFFFFF.toInt()
+            }
+            drawIntoCanvas {
+                it.nativeCanvas.drawText(pad.shown, c.x, c.y + r * 0.6f, paint)
+            }
         }
 
         val f = flash.value
@@ -1010,7 +1095,7 @@ private fun CustomizePanel(
                     }
                     Switch(
                         checked = vm.touchOn,
-                        onCheckedChange = { vm.changeTouchOn(it) },
+                        onCheckedChange = { vm.setTouchOn(it) },
                         colors = SwitchDefaults.colors(checkedTrackColor = Ember, checkedThumbColor = Cream)
                     )
                 }
@@ -1018,7 +1103,7 @@ private fun CustomizePanel(
                     ParamSlider(
                         label = "Effect", valueText = "${(vm.touchStrength * 100).roundToInt()}%",
                         value = vm.touchStrength, range = 0f..1f,
-                        onChange = { vm.changeTouchStrength(it) },
+                        onChange = { vm.setTouchStrength(it) },
                         onDone = { vm.saveTouchStrength() }
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1138,6 +1223,65 @@ private fun ParamSlider(
     }
 }
 
+
+// ------------------------------------------------------------------ backing track
+
+@Composable
+private fun TrackDialog(vm: DrumViewModel, onClose: () -> Unit) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.loadTrack(uri)
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = PanelBg,
+        title = { Text("Backing track", color = Color.White, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    vm.trackName ?: "No track loaded. Pick an MP3 and the Play and Rec buttons will use it.",
+                    color = if (vm.trackName != null) Color.White else Muted, fontSize = 13.sp
+                )
+                if (vm.trackStatus.isNotEmpty()) Text(vm.trackStatus, color = Muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { picker.launch(arrayOf("audio/*")) }) {
+                        Text(if (vm.trackName != null) "Change MP3" else "Load MP3")
+                    }
+                    if (vm.trackName != null) OutlinedButton(onClick = { vm.clearTrack() }) { Text("Remove") }
+                }
+
+                Text("Track volume  ${(vm.trackVolume * 100).roundToInt()}%", color = Cream, fontSize = 13.sp)
+                Slider(
+                    value = vm.trackVolume, onValueChange = { vm.setTrackVolume(it) },
+                    onValueChangeFinished = { vm.saveTrackVolume() }
+                )
+
+                Text(
+                    "Bluetooth sync  ${if (vm.syncOffsetMs >= 0) "+" else ""}${vm.syncOffsetMs} ms",
+                    color = Cream, fontSize = 13.sp
+                )
+                Slider(
+                    value = vm.syncOffsetMs.toFloat(), onValueChange = { vm.setSyncOffset(it.roundToInt()) },
+                    onValueChangeFinished = { vm.saveSyncOffset() },
+                    valueRange = -300f..500f
+                )
+                Text(
+                    (if (vm.bluetoothOutput) "Bluetooth output detected. Keep-alive is on so the first hit is never swallowed. " else "") +
+                        (if (vm.autoLatencyMs > 0) "System reports about ${vm.autoLatencyMs} ms of output delay (compensated automatically). " else "") +
+                        "When you record over a song, hits are shifted back by this delay so they line up on playback. " +
+                        "If a recording still sounds early or late, nudge this slider and record again.",
+                    color = Muted, fontSize = 11.sp
+                )
+                if (vm.bluetoothOutput) Text(
+                    "Playing live over Bluetooth always feels late (100-250 ms) because of the headphones' own buffer. " +
+                        "Wired or USB audio is the only way to remove that.",
+                    color = Muted, fontSize = 11.sp
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Done") } }
+    )
+}
+
 // ------------------------------------------------------------------ metronome
 
 private fun tempoName(bpm: Int): String = when {
@@ -1234,7 +1378,7 @@ private fun MetronomePanel(vm: DrumViewModel, onClose: () -> Unit) {
             ParamSlider(
                 label = "Tempo", valueText = "${vm.metroBpm} BPM",
                 value = vm.metroBpm.toFloat(), range = 30f..250f,
-                onChange = { vm.changeMetroBpm(it.roundToInt()) },
+                onChange = { vm.setMetroBpm(it.roundToInt()) },
                 onDone = { }
             )
 
@@ -1250,7 +1394,7 @@ private fun MetronomePanel(vm: DrumViewModel, onClose: () -> Unit) {
                 for (n in 1..8) {
                     FilterChip(
                         selected = vm.metroBeats == n,
-                        onClick = { vm.changeMetroBeats(n) },
+                        onClick = { vm.setMetroBeats(n) },
                         label = { Text("$n", fontSize = 13.sp) }
                     )
                 }
@@ -1259,7 +1403,7 @@ private fun MetronomePanel(vm: DrumViewModel, onClose: () -> Unit) {
             ParamSlider(
                 label = "Click volume", valueText = "${(vm.metroVolume * 100).roundToInt()}%",
                 value = vm.metroVolume, range = 0f..1f,
-                onChange = { vm.changeMetroVolume(it) },
+                onChange = { vm.setMetroVolume(it) },
                 onDone = { vm.saveMetroVolume() }
             )
 
@@ -1377,5 +1521,289 @@ private fun Knob(
         }
         Text("${(value * 100).roundToInt()}%", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Text(label, color = color, fontSize = 10.sp, maxLines = 1, fontWeight = FontWeight.Bold)
+    }
+}
+
+
+// ------------------------------------------------------------------ look (appearance) menu
+
+private val Swatches: List<Color> = listOf(
+    0xFFEF4444, 0xFFF97316, 0xFFF59E0B, 0xFFFACC15, 0xFF84CC16, 0xFF22C55E, 0xFF14B8A6, 0xFF06B6D4,
+    0xFF38BDF8, 0xFF3B82F6, 0xFF8B5CF6, 0xFFC084FC, 0xFFF472B6, 0xFFE5E7EB, 0xFF6B7280, 0xFF1F2937
+).map { Color(it) }
+
+private val MatSwatches: List<Color> = listOf(
+    0xFF151A22, 0xFF0F1B2A, 0xFF1F1418, 0xFF121A14, 0xFF1E1A2B, 0xFF000000, 0xFF2A2D33, 0xFF2B1F14
+).map { Color(it) }
+
+private fun toHsv(c: Color): Triple<Float, Float, Float> {
+    val a = FloatArray(3)
+    android.graphics.Color.colorToHSV(c.toArgb(), a)
+    return Triple(a[0], a[1], a[2])
+}
+
+private fun fromHsv(h: Float, s: Float, v: Float): Color =
+    Color(android.graphics.Color.HSVToColor(floatArrayOf(h.coerceIn(0f, 360f), s.coerceIn(0f, 1f), v.coerceIn(0f, 1f))))
+
+private fun hexOf(c: Color): String = "#%06X".format(c.toArgb() and 0xFFFFFF)
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(text.uppercase(), color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+}
+
+/** A horizontal bar painted with [colors]; drag or tap anywhere on it to set value 0..1. */
+@Composable
+private fun GradientBar(value: Float, colors: List<Color>, onChange: (Float) -> Unit, onDone: () -> Unit) {
+    val change by rememberUpdatedState(onChange)
+    val done by rememberUpdatedState(onDone)
+    Canvas(
+        Modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    change((down.position.x / size.width).coerceIn(0f, 1f))
+                    do {
+                        val ev = awaitPointerEvent()
+                        val c = ev.changes.firstOrNull() ?: break
+                        if (c.pressed) {
+                            change((c.position.x / size.width).coerceIn(0f, 1f))
+                            c.consume()
+                        }
+                    } while (ev.changes.any { it.pressed })
+                    done()
+                }
+            }
+    ) {
+        drawRoundRect(Brush.horizontalGradient(colors), cornerRadius = CornerRadius(size.height / 2f))
+        val rr = size.height / 2f
+        val x = (value * size.width).coerceIn(rr, size.width - rr)
+        drawCircle(Color.Black.copy(alpha = 0.35f), rr - 1f, Offset(x, rr))
+        drawCircle(Color.White, rr - 2f, Offset(x, rr), style = Stroke(width = 3f))
+    }
+}
+
+/** Swatch grid plus optional hue / saturation / brightness bars. */
+@Composable
+private fun ColorPicker(
+    color: Color,
+    swatches: List<Color> = Swatches,
+    sliders: Boolean = true,
+    onChange: (Color) -> Unit,
+    onDone: () -> Unit
+) {
+    // Keep hue/sat/value locally so dragging brightness to 0 doesn't lose the hue.
+    var hsv by remember { mutableStateOf(toHsv(color)) }
+    LaunchedEffect(color) {
+        if (fromHsv(hsv.first, hsv.second, hsv.third) != color) hsv = toHsv(color)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        swatches.chunked(8).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { sw ->
+                    val on = sw == color
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(sw)
+                            .border(if (on) 3.dp else 1.dp, if (on) Color.White else Color.White.copy(alpha = 0.25f), CircleShape)
+                            .clickable { onChange(sw); onDone() }
+                    )
+                }
+            }
+        }
+        if (sliders) {
+            val (h, sat, v) = hsv
+            Text("Hue", color = Color(0xFFD1D5DB), fontSize = 12.sp)
+            GradientBar(
+                value = h / 360f,
+                colors = List(7) { fromHsv(it * 60f, 1f, 1f) },
+                onChange = { hsv = Triple(it * 360f, sat, v); onChange(fromHsv(it * 360f, sat, v)) },
+                onDone = onDone
+            )
+            Text("Saturation", color = Color(0xFFD1D5DB), fontSize = 12.sp)
+            GradientBar(
+                value = sat,
+                colors = listOf(fromHsv(h, 0f, v), fromHsv(h, 1f, v)),
+                onChange = { hsv = Triple(h, it, v); onChange(fromHsv(h, it, v)) },
+                onDone = onDone
+            )
+            Text("Brightness", color = Color(0xFFD1D5DB), fontSize = 12.sp)
+            GradientBar(
+                value = v,
+                colors = listOf(Color.Black, fromHsv(h, sat, 1f)),
+                onChange = { hsv = Triple(h, sat, it); onChange(fromHsv(h, sat, it)) },
+                onDone = onDone
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(16.dp).clip(CircleShape).background(color).border(1.dp, Color.White.copy(alpha = 0.4f), CircleShape))
+                Text(hexOf(color), color = Muted, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeCard(theme: LookTheme, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            theme.colors.take(4).forEach { Box(Modifier.size(12.dp).clip(CircleShape).background(it)) }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(theme.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LookPanel(
+    vm: DrumViewModel,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onClose: () -> Unit
+) {
+    var confirmReset by remember { mutableStateOf(false) }
+    val onKit = vm.pads.filter { !it.hidden && it.enabled }
+    val pad = onKit.firstOrNull { it.id == selected } ?: onKit.firstOrNull()
+    var target by remember(pad?.id) { mutableIntStateOf(0) } // 0 = rim / band, 1 = head
+
+    Surface(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(LookPanelWidth)
+            .pointerInput(Unit) { detectTapGestures { } }, // swallow touches
+        color = PanelBg,
+        shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+    ) {
+        Column(
+            Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Customize look", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Tap a pad on the kit or pick one below", fontSize = 12.sp, color = Muted)
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+
+            SectionLabel("Kit themes")
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LookThemes.all.forEach { t -> ThemeCard(t) { vm.applyTheme(t) } }
+            }
+
+            SectionLabel("Pad")
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                onKit.forEach { pd ->
+                    FilterChip(
+                        selected = pd.id == pad?.id,
+                        onClick = { onSelect(pd.id) },
+                        label = { Text(pd.label, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            if (pad != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(12.dp).clip(CircleShape).background(pad.color))
+                    Text(pad.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+
+                val tgt = if (pad.isCymbal) 0 else target
+                if (!pad.isCymbal) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = tgt == 0, onClick = { target = 0 }, label = { Text("Rim", fontSize = 12.sp) })
+                        FilterChip(selected = tgt == 1, onClick = { target = 1 }, label = { Text("Drum head", fontSize = 12.sp) })
+                    }
+                } else {
+                    Text("Band color", color = Color(0xFFD1D5DB), fontSize = 13.sp)
+                }
+                ColorPicker(
+                    color = if (tgt == 0) pad.color else pad.head,
+                    onChange = { if (tgt == 0) vm.setPadColor(pad.id, it) else vm.setPadHead(pad.id, it) },
+                    onDone = { vm.saveLook(pad.id) }
+                )
+
+                // Label on the pad
+                var text by remember(pad.id, vm.lookVersion) { mutableStateOf(pad.shown) }
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(12); vm.setPadText(pad.id, text) },
+                    label = { Text("Label on the pad") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Show label", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = pad.showText,
+                        onCheckedChange = { vm.setPadTextVisible(pad.id, it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = Ember, checkedThumbColor = Cream)
+                    )
+                }
+                OutlinedButton(onClick = { vm.resetPadLook(pad.id) }) { Text("Reset this pad's look") }
+            } else {
+                Text("Tap a pad on the kit to select it.", fontSize = 13.sp, color = Muted)
+            }
+
+            SectionLabel("Stage")
+            Text("Spotlight", color = Color(0xFFD1D5DB), fontSize = 13.sp)
+            ColorPicker(
+                color = vm.stageSpot, sliders = false,
+                onChange = { vm.setStageSpot(it) }, onDone = { }
+            )
+            Text("Mat", color = Color(0xFFD1D5DB), fontSize = 13.sp)
+            ColorPicker(
+                color = vm.stageMat, swatches = MatSwatches, sliders = false,
+                onChange = { vm.setStageMat(it) }, onDone = { }
+            )
+
+            Text("Changes are saved automatically.", fontSize = 11.sp, color = Muted)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Ember, contentColor = Ink),
+                    onClick = onClose
+                ) { Text("Done") }
+                OutlinedButton(onClick = { confirmReset = true }) { Text("Reset all looks") }
+            }
+        }
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Reset the look?") },
+            text = { Text("Every pad goes back to its original colors and label, and the stage to its original colors. Sounds and layout stay as they are.") },
+            confirmButton = {
+                TextButton(onClick = { vm.resetLook(); confirmReset = false }) { Text("Reset") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text("Cancel") }
+            }
+        )
     }
 }
