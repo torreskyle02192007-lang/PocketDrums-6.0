@@ -1095,7 +1095,7 @@ private fun CustomizePanel(
                     }
                     Switch(
                         checked = vm.touchOn,
-                        onCheckedChange = { vm.setTouchOn(it) },
+                        onCheckedChange = { vm.updateTouchOn(it) },
                         colors = SwitchDefaults.colors(checkedTrackColor = Ember, checkedThumbColor = Cream)
                     )
                 }
@@ -1103,7 +1103,7 @@ private fun CustomizePanel(
                     ParamSlider(
                         label = "Effect", valueText = "${(vm.touchStrength * 100).roundToInt()}%",
                         value = vm.touchStrength, range = 0f..1f,
-                        onChange = { vm.setTouchStrength(it) },
+                        onChange = { vm.updateTouchStrength(it) },
                         onDone = { vm.saveTouchStrength() }
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1251,7 +1251,7 @@ private fun TrackDialog(vm: DrumViewModel, onClose: () -> Unit) {
 
                 Text("Track volume  ${(vm.trackVolume * 100).roundToInt()}%", color = Cream, fontSize = 13.sp)
                 Slider(
-                    value = vm.trackVolume, onValueChange = { vm.setTrackVolume(it) },
+                    value = vm.trackVolume, onValueChange = { vm.updateTrackVolume(it) },
                     onValueChangeFinished = { vm.saveTrackVolume() }
                 )
 
@@ -1378,7 +1378,7 @@ private fun MetronomePanel(vm: DrumViewModel, onClose: () -> Unit) {
             ParamSlider(
                 label = "Tempo", valueText = "${vm.metroBpm} BPM",
                 value = vm.metroBpm.toFloat(), range = 30f..250f,
-                onChange = { vm.setMetroBpm(it.roundToInt()) },
+                onChange = { vm.updateMetroBpm(it.roundToInt()) },
                 onDone = { }
             )
 
@@ -1394,7 +1394,7 @@ private fun MetronomePanel(vm: DrumViewModel, onClose: () -> Unit) {
                 for (n in 1..8) {
                     FilterChip(
                         selected = vm.metroBeats == n,
-                        onClick = { vm.setMetroBeats(n) },
+                        onClick = { vm.updateMetroBeats(n) },
                         label = { Text("$n", fontSize = 13.sp) }
                     )
                 }
@@ -1403,7 +1403,7 @@ private fun MetronomePanel(vm: DrumViewModel, onClose: () -> Unit) {
             ParamSlider(
                 label = "Click volume", valueText = "${(vm.metroVolume * 100).roundToInt()}%",
                 value = vm.metroVolume, range = 0f..1f,
-                onChange = { vm.setMetroVolume(it) },
+                onChange = { vm.updateMetroVolume(it) },
                 onDone = { vm.saveMetroVolume() }
             )
 
@@ -1774,12 +1774,12 @@ private fun LookPanel(
             Text("Spotlight", color = Color(0xFFD1D5DB), fontSize = 13.sp)
             ColorPicker(
                 color = vm.stageSpot, sliders = false,
-                onChange = { vm.setStageSpot(it) }, onDone = { }
+                onChange = { vm.updateStageSpot(it) }, onDone = { }
             )
             Text("Mat", color = Color(0xFFD1D5DB), fontSize = 13.sp)
             ColorPicker(
                 color = vm.stageMat, swatches = MatSwatches, sliders = false,
-                onChange = { vm.setStageMat(it) }, onDone = { }
+                onChange = { vm.updateStageMat(it) }, onDone = { }
             )
 
             Text("Changes are saved automatically.", fontSize = 11.sp, color = Muted)

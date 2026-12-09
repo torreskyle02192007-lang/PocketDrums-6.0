@@ -305,7 +305,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         trackStatus = ""
     }
 
-    fun setTrackVolume(v: Float) { trackVolume = v.coerceIn(0f, 1f); backing.volume = trackVolume }
+    fun updateTrackVolume(v: Float) { trackVolume = v.coerceIn(0f, 1f); backing.volume = trackVolume }
     fun saveTrackVolume() { prefs.edit().putFloat("track_vol", trackVolume).apply() }
     fun setSyncOffset(ms: Int) { syncOffsetMs = ms.coerceIn(-300, 500) }
     fun saveSyncOffset() { prefs.edit().putInt("sync_offset", syncOffsetMs).apply() }
@@ -407,21 +407,21 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         metroBeat = -1
     }
 
-    fun setMetroBpm(v: Int) {
+    fun updateMetroBpm(v: Int) {
         metroBpm = v.coerceIn(METRO_MIN, METRO_MAX)
         metronome.bpm = metroBpm
         prefs.edit().putInt("metro_bpm", metroBpm).apply()
     }
 
-    fun nudgeMetroBpm(delta: Int) = setMetroBpm(metroBpm + delta)
+    fun nudgeMetroBpm(delta: Int) = updateMetroBpm(metroBpm + delta)
 
-    fun setMetroBeats(n: Int) {
+    fun updateMetroBeats(n: Int) {
         metroBeats = n.coerceIn(1, 8)
         metronome.beats = metroBeats
         prefs.edit().putInt("metro_beats", metroBeats).apply()
     }
 
-    fun setMetroVolume(v: Float) {
+    fun updateMetroVolume(v: Float) {
         metroVolume = v.coerceIn(0f, 1f)
         metronome.volume = metroVolume
     }
@@ -438,7 +438,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         while (tapTimes.size > 5) tapTimes.removeAt(0)
         if (tapTimes.size >= 2) {
             val avg = (tapTimes.last() - tapTimes.first()).toDouble() / (tapTimes.size - 1)
-            if (avg > 0) setMetroBpm((60000.0 / avg).roundToInt())
+            if (avg > 0) updateMetroBpm((60000.0 / avg).roundToInt())
         }
     }
 
@@ -459,12 +459,12 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     private var sHi = 0f
     private var touchCount = 0
 
-    fun setTouchOn(on: Boolean) {
+    fun updateTouchOn(on: Boolean) {
         touchOn = on
         prefs.edit().putBoolean("touch_on", on).apply()
     }
 
-    fun setTouchStrength(v: Float) {
+    fun updateTouchStrength(v: Float) {
         touchStrength = v.coerceIn(0f, 1f)
     }
 
@@ -919,8 +919,8 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         saveStage()
     }
 
-    fun setStageSpot(c: Color) { stageSpot = c; saveStage() }
-    fun setStageMat(c: Color) { stageMat = c; saveStage() }
+    fun updateStageSpot(c: Color) { stageSpot = c; saveStage() }
+    fun updateStageMat(c: Color) { stageMat = c; saveStage() }
 
     private fun saveStage() {
         prefs.edit().putInt("look_spot", stageSpot.toArgb()).putInt("look_mat", stageMat.toArgb()).apply()
