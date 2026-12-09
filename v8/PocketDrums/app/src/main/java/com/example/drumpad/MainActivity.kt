@@ -224,14 +224,10 @@ fun DrumApp(vm: DrumViewModel) {
             vm = vm,
             mixerOpen = mixerOpen,
             metroOpen = metroOpen,
-            settingsOpen = settingsOpen,
-            dynamicsOpen = dynamicsOpen,
-            rollOpen = rollOpen,
+            settingsOpen = settingsOpen || dynamicsOpen || rollOpen,
             onMixer = { toggle(Panel.MIXER) },
             onMetro = { toggle(Panel.METRO) },
-            onSettings = { toggle(Panel.SETTINGS) },
-            onDynamics = { toggle(Panel.DYNAMICS) },
-            onRoll = { toggle(Panel.ROLL) }
+            onSettings = { toggle(Panel.SETTINGS) }
         )
         if (trackOpen) TrackDialog(vm = vm, onClose = { trackOpen = false })
         KitArea(
@@ -582,13 +578,9 @@ private fun TopBar(
     mixerOpen: Boolean,
     metroOpen: Boolean,
     settingsOpen: Boolean,
-    dynamicsOpen: Boolean,
-    rollOpen: Boolean,
     onMixer: () -> Unit,
     onMetro: () -> Unit,
-    onSettings: () -> Unit,
-    onDynamics: () -> Unit,
-    onRoll: () -> Unit
+    onSettings: () -> Unit
 ) {
     val recording = vm.isRecording
     val pulse by rememberInfiniteTransition(label = "rec").animateFloat(
@@ -628,28 +620,6 @@ private fun TopBar(
                         drawLine(Color(0xFF22C55E), Offset(x, size.height * 0.1f), Offset(x, size.height * 0.9f),
                             strokeWidth = 2.5f, cap = StrokeCap.Round)
                         drawCircle(Cream, w * 0.1f, Offset(x, size.height * (0.7f - 0.2f * i)))
-                    }
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            BarButton("Dynamics", Sky, active = dynamicsOpen || vm.ghostHeld || vm.accentHeld, onClick = onDynamics) {
-                Canvas(Modifier.size(18.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    for (i in 0 until 4) {
-                        val x = w * (0.14f + 0.24f * i)
-                        val top = h * (0.8f - 0.2f * i)
-                        drawLine(Sky, Offset(x, h * 0.92f), Offset(x, top), strokeWidth = 3f, cap = StrokeCap.Round)
-                    }
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            BarButton("Roll", RollRose, active = rollOpen || vm.rollEnabled, onClick = onRoll) {
-                Canvas(Modifier.size(18.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    for (i in 0 until 5) {
-                        drawCircle(RollRose, w * (0.075f + 0.012f * i), Offset(w * (0.1f + 0.2f * i), h * 0.5f))
                     }
                 }
             }
