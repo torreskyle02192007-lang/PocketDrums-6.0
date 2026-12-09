@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -185,18 +186,25 @@ object TouchInfo {
 
 // ------------------------------------------------------------------ screen
 
+private enum class Panel { NONE, SOUNDS, MIXER, LAYOUT, METRO, LOOK, SETTINGS }
+
 @Composable
 fun DrumApp(vm: DrumViewModel) {
-    var panelOpen by remember { mutableStateOf(false) }
+    var panel by remember { mutableStateOf(Panel.NONE) }
     var selected by remember { mutableIntStateOf(0) }
     var confirmReset by remember { mutableStateOf(false) }
-    var mixerOpen by remember { mutableStateOf(false) }
-    var layoutOpen by remember { mutableStateOf(false) }
-    var metroOpen by remember { mutableStateOf(false) }
     var trackOpen by remember { mutableStateOf(false) }
-    var lookOpen by remember { mutableStateOf(false) }
     var lookSel by remember { mutableIntStateOf(8) }
     var editSel by remember { mutableIntStateOf(8) }
+
+    // Only one panel is open at a time; tapping its button again closes it.
+    fun toggle(p: Panel) { panel = if (panel == p) Panel.NONE else p }
+    val panelOpen = panel == Panel.SOUNDS
+    val mixerOpen = panel == Panel.MIXER
+    val layoutOpen = panel == Panel.LAYOUT
+    val metroOpen = panel == Panel.METRO
+    val lookOpen = panel == Panel.LOOK
+    val settingsOpen = panel == Panel.SETTINGS
 
     Column(
         Modifier
@@ -206,16 +214,12 @@ fun DrumApp(vm: DrumViewModel) {
     ) {
         TopBar(
             vm = vm,
-            layoutOpen = layoutOpen,
+            mixerOpen = mixerOpen,
             metroOpen = metroOpen,
-            lookOpen = lookOpen,
-            onMenu = { panelOpen = !panelOpen; if (panelOpen) { mixerOpen = false; layoutOpen = false; metroOpen = false; lookOpen = false } },
-            onMixer = { mixerOpen = !mixerOpen; if (mixerOpen) { panelOpen = false; layoutOpen = false; metroOpen = false; lookOpen = false } },
-            onLayout = { layoutOpen = !layoutOpen; if (layoutOpen) { panelOpen = false; mixerOpen = false; metroOpen = false; lookOpen = false } },
-            onMetro = { metroOpen = !metroOpen; if (metroOpen) { panelOpen = false; mixerOpen = false; layoutOpen = false; lookOpen = false } },
-            onLook = { lookOpen = !lookOpen; if (lookOpen) { panelOpen = false; mixerOpen = false; layoutOpen = false; metroOpen = false } },
-            onTrack = { trackOpen = true },
-            onReset = { confirmReset = true }
+            settingsOpen = settingsOpen,
+            onMixer = { toggle(Panel.MIXER) },
+            onMetro = { toggle(Panel.METRO) },
+            onSettings = { toggle(Panel.SETTINGS) }
         )
         if (trackOpen) TrackDialog(vm = vm, onClose = { trackOpen = false })
         KitArea(
@@ -223,19 +227,26 @@ fun DrumApp(vm: DrumViewModel) {
             panelOpen = panelOpen,
             selected = selected.coerceIn(0, vm.pads.lastIndex),
             onSelect = { selected = it },
-            onClose = { panelOpen = false },
+            onClose = { panel = Panel.NONE },
             layoutOpen = layoutOpen,
             editSelected = editSel.coerceIn(0, vm.pads.lastIndex),
             onEditSelect = { editSel = it },
-            onLayoutClose = { layoutOpen = false },
+            onLayoutClose = { panel = Panel.NONE },
             mixerOpen = mixerOpen,
-            onMixerClose = { mixerOpen = false },
+            onMixerClose = { panel = Panel.NONE },
             metroOpen = metroOpen,
-            onMetroClose = { metroOpen = false },
+            onMetroClose = { panel = Panel.NONE },
             lookOpen = lookOpen,
             lookSelected = lookSel,
             onLookSelect = { lookSel = it },
-            onLookClose = { lookOpen = false },
+            onLookClose = { panel = Panel.NONE },
+            settingsOpen = settingsOpen,
+            onSettingsClose = { panel = Panel.NONE },
+            onOpenSounds = { panel = Panel.SOUNDS },
+            onOpenLayout = { panel = Panel.LAYOUT },
+            onOpenLook = { panel = Panel.LOOK },
+            onOpenTrack = { panel = Panel.NONE; trackOpen = true },
+            onResetSounds = { panel = Panel.NONE; confirmReset = true },
             onPadHit = { id ->
                 if (panelOpen) selected = id
                 // a rim hit belongs to the drum it sits on
@@ -279,6 +290,13 @@ private fun KitArea(
     lookSelected: Int,
     onLookSelect: (Int) -> Unit,
     onLookClose: () -> Unit,
+    settingsOpen: Boolean,
+    onSettingsClose: () -> Unit,
+    onOpenSounds: () -> Unit,
+    onOpenLayout: () -> Unit,
+    onOpenLook: () -> Unit,
+    onOpenTrack: () -> Unit,
+    onResetSounds: () -> Unit,
     onPadHit: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -332,6 +350,22 @@ private fun KitArea(
                 selected = lookSelected,
                 onSelect = onLookSelect,
                 onClose = onLookClose
+            )
+        }
+        AnimatedVisibility(
+            visible = settingsOpen,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut()
+        ) {
+            SettingsPanel(
+                vm = vm,
+                onClose = onSettingsClose,
+                onOpenSounds = onOpenSounds,
+                onOpenLayout = onOpenLayout,
+                onOpenLook = onOpenLook,
+                onOpenTrack = onOpenTrack,
+                onResetSounds = onResetSounds
             )
         }
         AnimatedVisibility(
@@ -436,16 +470,12 @@ private fun BarButton(
 @Composable
 private fun TopBar(
     vm: DrumViewModel,
-    layoutOpen: Boolean,
+    mixerOpen: Boolean,
     metroOpen: Boolean,
-    lookOpen: Boolean,
-    onMenu: () -> Unit,
+    settingsOpen: Boolean,
     onMixer: () -> Unit,
-    onLayout: () -> Unit,
     onMetro: () -> Unit,
-    onLook: () -> Unit,
-    onTrack: () -> Unit,
-    onReset: () -> Unit
+    onSettings: () -> Unit
 ) {
     val recording = vm.isRecording
     val pulse by rememberInfiniteTransition(label = "rec").animateFloat(
@@ -472,87 +502,48 @@ private fun TopBar(
         }
         Spacer(Modifier.width(12.dp))
 
+        // Playing tools stay on the bar; everything about setting the kit up lives under the gear.
         Row(
             Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically
         ) {
-        BarButton("Sounds", Ember, onClick = onMenu) {
-            Icon(Icons.Default.Menu, contentDescription = "Customize sounds", tint = Cream, modifier = Modifier.size(18.dp))
-        }
-        Spacer(Modifier.width(8.dp))
-        BarButton("Mixer", Color(0xFF22C55E), onClick = onMixer) {
-            Canvas(Modifier.size(18.dp)) {
-                val w = size.width
-                for (i in 0 until 3) {
-                    val x = w * (0.2f + 0.3f * i)
-                    drawLine(Color(0xFF22C55E), Offset(x, size.height * 0.1f), Offset(x, size.height * 0.9f),
-                        strokeWidth = 2.5f, cap = StrokeCap.Round)
-                    drawCircle(Cream, w * 0.1f, Offset(x, size.height * (0.7f - 0.2f * i)))
+            BarButton("Mixer", Color(0xFF22C55E), active = mixerOpen, onClick = onMixer) {
+                Canvas(Modifier.size(18.dp)) {
+                    val w = size.width
+                    for (i in 0 until 3) {
+                        val x = w * (0.2f + 0.3f * i)
+                        drawLine(Color(0xFF22C55E), Offset(x, size.height * 0.1f), Offset(x, size.height * 0.9f),
+                            strokeWidth = 2.5f, cap = StrokeCap.Round)
+                        drawCircle(Cream, w * 0.1f, Offset(x, size.height * (0.7f - 0.2f * i)))
+                    }
                 }
             }
-        }
-        Spacer(Modifier.width(8.dp))
-        BarButton("Layout", Sky, active = layoutOpen, onClick = onLayout) {
-            Canvas(Modifier.size(18.dp)) {
-                val c = center
-                val a = size.minDimension * 0.42f
-                drawLine(Sky, Offset(c.x - a, c.y), Offset(c.x + a, c.y), strokeWidth = 2.5f, cap = StrokeCap.Round)
-                drawLine(Sky, Offset(c.x, c.y - a), Offset(c.x, c.y + a), strokeWidth = 2.5f, cap = StrokeCap.Round)
-                drawCircle(Cream, size.minDimension * 0.12f, c)
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        BarButton("Metro", MetroYellow, active = metroOpen || vm.metroRunning, onClick = onMetro) {
-            val beat = vm.metroBeat
-            Canvas(Modifier.size(18.dp)) {
-                val w = size.width
-                val h = size.height
-                val body = Path().apply {
-                    moveTo(w * 0.22f, h * 0.94f)
-                    lineTo(w * 0.78f, h * 0.94f)
-                    lineTo(w * 0.62f, h * 0.06f)
-                    lineTo(w * 0.38f, h * 0.06f)
-                    close()
+            Spacer(Modifier.width(8.dp))
+            BarButton("Metro", MetroYellow, active = metroOpen || vm.metroRunning, onClick = onMetro) {
+                val beat = vm.metroBeat
+                Canvas(Modifier.size(18.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val body = Path().apply {
+                        moveTo(w * 0.22f, h * 0.94f)
+                        lineTo(w * 0.78f, h * 0.94f)
+                        lineTo(w * 0.62f, h * 0.06f)
+                        lineTo(w * 0.38f, h * 0.06f)
+                        close()
+                    }
+                    drawPath(body, MetroYellow, style = Stroke(width = 2.2f))
+                    // pendulum: upright when stopped, swings left/right with the beat
+                    val tipX = when {
+                        beat < 0 -> 0.5f
+                        beat % 2 == 0 -> 0.34f
+                        else -> 0.66f
+                    }
+                    drawLine(Cream, Offset(w * 0.5f, h * 0.84f), Offset(w * tipX, h * 0.18f),
+                        strokeWidth = 2.2f, cap = StrokeCap.Round)
                 }
-                drawPath(body, MetroYellow, style = Stroke(width = 2.2f))
-                // pendulum: upright when stopped, swings left/right with the beat
-                val tipX = when {
-                    beat < 0 -> 0.5f
-                    beat % 2 == 0 -> 0.34f
-                    else -> 0.66f
-                }
-                drawLine(Cream, Offset(w * 0.5f, h * 0.84f), Offset(w * tipX, h * 0.18f),
-                    strokeWidth = 2.2f, cap = StrokeCap.Round)
             }
-        }
-        Spacer(Modifier.width(8.dp))
-        BarButton("Track", TrackPurple, active = vm.trackName != null, onClick = onTrack) {
-            Canvas(Modifier.size(18.dp)) {
-                val w = size.width
-                val h = size.height
-                val c = if (vm.trackName != null) TrackPurple else Cream
-                drawCircle(c, w * 0.17f, Offset(w * 0.3f, h * 0.78f))
-                drawLine(c, Offset(w * 0.46f, h * 0.78f), Offset(w * 0.46f, h * 0.14f), strokeWidth = 2.4f, cap = StrokeCap.Round)
-                drawLine(c, Offset(w * 0.46f, h * 0.14f), Offset(w * 0.86f, h * 0.28f), strokeWidth = 2.4f, cap = StrokeCap.Round)
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        BarButton("Look", LookPink, active = lookOpen, onClick = onLook) {
-            Canvas(Modifier.size(18.dp)) {
-                val c = center
-                val rr = size.minDimension * 0.44f
-                drawCircle(LookPink, rr, c, style = Stroke(width = 2.4f))
-                drawCircle(Ember, size.minDimension * 0.09f, Offset(c.x - rr * 0.45f, c.y - rr * 0.2f))
-                drawCircle(Sky, size.minDimension * 0.09f, Offset(c.x + rr * 0.1f, c.y - rr * 0.55f))
-                drawCircle(Color(0xFF22C55E), size.minDimension * 0.09f, Offset(c.x + rr * 0.5f, c.y + rr * 0.1f))
-            }
-        }
         }
 
-        IconButton(onClick = onReset) {
-            Icon(Icons.Default.Refresh, contentDescription = "Reset all sounds", tint = Color(0xFFF59E0B))
-        }
-        Spacer(Modifier.width(4.dp))
         BarButton(
             if (vm.isPlaying) "Playing" else "Play",
             Color(0xFF3B82F6), active = vm.isPlaying, onClick = { vm.togglePlay() }
@@ -574,6 +565,100 @@ private fun TopBar(
                 } else {
                     drawCircle(Brush.radialGradient(listOf(Color(0xFFFF8A8A), Color(0xFFB91C1C))))
                 }
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        IconButton(onClick = onSettings) {
+            Icon(
+                Icons.Default.Settings, contentDescription = "Settings",
+                tint = if (settingsOpen) Ember else Cream,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+    }
+}
+
+// ------------------------------------------------------------------ settings
+
+@Composable
+private fun SettingsRow(title: String, subtitle: String, color: Color, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = Muted, fontSize = 11.sp)
+        }
+        Text("›", color = Muted, fontSize = 22.sp)
+    }
+}
+
+@Composable
+private fun SettingsPanel(
+    vm: DrumViewModel,
+    onClose: () -> Unit,
+    onOpenSounds: () -> Unit,
+    onOpenLayout: () -> Unit,
+    onOpenLook: () -> Unit,
+    onOpenTrack: () -> Unit,
+    onResetSounds: () -> Unit
+) {
+    val kitPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) vm.importSoundKit(uris)
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(340.dp)
+            .pointerInput(Unit) { detectTapGestures { } },
+        color = PanelBg,
+        shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+    ) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Settings", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Sounds, kit and audio", fontSize = 12.sp, color = Muted)
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+
+            SectionLabel("Sounds")
+            SettingsRow("Edit pad sounds", "Pitch, decay, tone, load a WAV / MP3 on one pad", Ember, onOpenSounds)
+            SettingsRow("Import sound kit", "Pick several WAV / MP3 files: kick, snare, hihat, tom, crash, ride...", Ember) {
+                kitPicker.launch(arrayOf("audio/*", "application/octet-stream"))
+            }
+            if (vm.wavStatus.isNotEmpty()) Text(vm.wavStatus, fontSize = 12.sp, color = Color(0xFFF59E0B))
+
+            SectionLabel("Kit")
+            SettingsRow("Look", "Colors, labels, pictures, stage", LookPink, onOpenLook)
+            SettingsRow("Layout", "Move, resize, add or remove pads", Sky, onOpenLayout)
+
+            SectionLabel("Audio")
+            SettingsRow(
+                "Backing track",
+                vm.trackName ?: "Play along with an MP3, Bluetooth sync",
+                TrackPurple, onOpenTrack
+            )
+
+            SectionLabel("Reset")
+            OutlinedButton(onClick = onResetSounds, modifier = Modifier.fillMaxWidth()) {
+                Text("Reset all sounds to synth", color = Color(0xFFF59E0B))
             }
         }
     }
@@ -1151,14 +1236,14 @@ private fun CustomizePanel(
 
             // Custom WAV sound
             Text(
-                if (wavName != null) "Sound: WAV  $wavName" else "Sound: built-in synth",
+                if (wavName != null) "Sound: $wavName" else "Sound: built-in synth",
                 fontSize = 12.sp, color = Color(0xFF9AA3B2), maxLines = 1
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Ember, contentColor = Ink), onClick = {
                     pickFor = selected
                     picker.launch(arrayOf("audio/*", "application/octet-stream"))
-                }) { Text("Load WAV") }
+                }) { Text("Load WAV / MP3") }
                 if (wavName != null) {
                     OutlinedButton(onClick = { vm.clearWav(selected) }) { Text("Use synth") }
                 }

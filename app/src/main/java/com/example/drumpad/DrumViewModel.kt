@@ -1043,6 +1043,9 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
                 saveSkinFile(id, bmp, true)
                 withContext(Dispatchers.Main) {
                     skins[id] = PadSkin(bmp.asImageBitmap(), true)
+                    // the picture replaces the lettering, so the label goes away (can be turned back on)
+                    pads[id] = pads[id].copy(showText = false)
+                    saveLook(id)
                     skinStatus = "Picture set on ${pads[id].label}"
                 }
             } catch (e: Exception) {
@@ -1058,7 +1061,13 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removePadPicture(id: Int) {
+        val hadPicture = skins.containsKey(id)
         skins.remove(id)
+        if (hadPicture) {
+            // painted look is back, so bring the label back too
+            pads.getOrNull(id)?.let { pads[id] = it.copy(showText = true) }
+            prefs.edit().putBoolean("pad${id}_atext", true).apply()
+        }
         try { skinFile(id).delete() } catch (e: Exception) { }
         prefs.edit().remove("pad${id}_askinround").apply()
     }
@@ -1181,29 +1190,93 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         else DrumSynth.render(pads[id].type, p)
     }
 
-    /** Loads a .wav picked by the user onto a pad. */
+    /** Puts decoded sound [pcm] on pad [id], resets that pad's sound knobs and saves it. */
+    private suspend fun installSample(id: Int, pcm: ShortArray, name: String) {
+        writeSample(id, pcm)
+        samples[id] = pcm
+        val p = params[id].copy(pitchSemitones = 0f, decay = 1f, tone = 0.5f)
+        prefs.edit().putString("pad${id}_wav", name).apply()
+        withContext(Dispatchers.Main) {
+            params[id] = p
+            customNames[id] = name
+        }
+        saveParams(id, p)
+        engine.setSound(id, renderPad(id, p))
+    }
+
+    /** Loads a sound file (.wav, .mp3, .m4a, .ogg, .flac ...) picked by the user onto a pad. */
     fun loadWav(id: Int, uri: Uri) {
+        if (pads.getOrNull(id) == null) return
         wavStatus = "Loading..."
         scope.launch {
             try {
                 val bytes = appCtx.contentResolver.openInputStream(uri)?.use { readLimited(it) }
                     ?: throw IllegalArgumentException("Can't open that file")
-                val pcm = WavLoader.decode(bytes)
-                writeSample(id, pcm)
-                val name = queryName(uri) ?: "sample.wav"
-                samples[id] = pcm
-                val p = params[id].copy(pitchSemitones = 0f, decay = 1f, tone = 0.5f)
-                prefs.edit().putString("pad${id}_wav", name).apply()
-                withContext(Dispatchers.Main) {
-                    params[id] = p
-                    customNames[id] = name
-                    wavStatus = "Loaded $name"
-                }
-                saveParams(id, p)
-                engine.setSound(id, renderPad(id, p))
+                val pcm = SampleDecoder.decode(bytes)
+                val name = queryName(uri) ?: "sample"
+                installSample(id, pcm, name)
+                withContext(Dispatchers.Main) { wavStatus = "Loaded $name" }
                 fire(id)
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) { wavStatus = e.message ?: "Couldn't load that file" }
+            }
+        }
+    }
+
+    /** Guesses which kind of pad a sound file belongs to from its file name (kick.wav, Snare_01.mp3 ...). */
+    private fun padTypeForName(fileName: String): PadType? {
+        val n = fileName.substringBeforeLast('.').lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+        val words = n.split(" ")
+        fun has(vararg k: String) = k.any { key -> words.any { it == key || it.startsWith(key) } }
+        return when {
+            has("kick", "bd", "bassdrum", "bass") -> PadType.KICK
+            has("splash") -> PadType.SPLASH
+            has("crash") -> if (n.contains("2") || has("right")) PadType.CRASH2 else PadType.CRASH
+            has("ride") -> PadType.RIDE
+            has("hihat", "hat", "hh", "closedhat") && (has("open", "oh") || n.contains("open")) -> PadType.OPEN_HAT
+            has("hihat", "hat", "hh", "closedhat") -> PadType.CLOSED_HAT
+            has("oh") -> PadType.OPEN_HAT
+            has("floor", "ft") -> PadType.FLOOR_TOM
+            has("tom") && (has("high", "hi") || n.contains("1")) -> PadType.TOM_HIGH
+            has("tom") && (has("mid") || n.contains("2")) -> PadType.TOM_MID
+            has("tom") && (has("low") || n.contains("3")) -> PadType.TOM_LOW
+            has("tom") -> PadType.TOM
+            has("snare", "sd", "snr") -> if (has("low")) PadType.LOW_SNARE else PadType.SNARE
+            else -> null
+        }
+    }
+
+    /**
+     * Gives the kit new sounds from several files at once. Each file goes on the pad(s) it belongs to,
+     * judged from its name (kick, snare, hihat, open hat, tom, floor, crash, ride, splash).
+     */
+    fun importSoundKit(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        wavStatus = "Importing ${uris.size} files..."
+        scope.launch {
+            var padsDone = 0
+            val skipped = ArrayList<String>()
+            val doneTypes = HashSet<PadType>()
+            for (uri in uris) {
+                val name = queryName(uri) ?: "sample"
+                try {
+                    val type = padTypeForName(name)
+                    if (type == null || type in doneTypes) { skipped.add(name); continue }
+                    val bytes = appCtx.contentResolver.openInputStream(uri)?.use { readLimited(it) }
+                        ?: throw IllegalArgumentException("Can't open that file")
+                    val pcm = SampleDecoder.decode(bytes)
+                    pads.toList().filter { it.type == type && !it.hidden && it.enabled }.forEach {
+                        installSample(it.id, pcm, name)
+                        padsDone++
+                    }
+                    doneTypes.add(type)
+                } catch (e: Exception) {
+                    skipped.add(name)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                wavStatus = if (padsDone == 0) "No file matched a pad. Name files like kick, snare, hihat, open hat, tom, floor, crash, ride."
+                else "Sounds set on $padsDone pads" + if (skipped.isNotEmpty()) " (skipped: ${skipped.joinToString(", ")})" else ""
             }
         }
     }
