@@ -43,9 +43,17 @@ import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.hypot
 import kotlin.math.pow
+import kotlin.random.Random
 import kotlin.math.roundToInt
 
 /** One drum/cymbal on the kit. cx, cy, r are in the kit's reference space (REF_W x REF_H). */
+/** Groups of pads that can roll (bit flags, stored together in preferences). */
+const val ROLL_SNARE = 1
+const val ROLL_TOM = 2
+const val ROLL_KICK = 4
+const val ROLL_HAT = 8
+const val ROLL_CYMBAL = 16
+
 data class Pad(
     val id: Int,                 // also the index in DrumViewModel.pads and DrumViewModel.params
     val label: String,
@@ -579,6 +587,86 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- playing ----------
+
+    // ---------- roll: hold a pad and it keeps playing ----------
+
+    var rollEnabled by mutableStateOf(prefs.getBoolean("roll_on", true))
+        private set
+    /** How long a finger has to stay on a pad before the roll starts (ms). */
+    var rollDelayMs by mutableIntStateOf(prefs.getInt("roll_delay", 350).coerceIn(150, 800))
+        private set
+    /** Roll speed in hits per second. */
+    var rollRate by mutableIntStateOf(prefs.getInt("roll_rate", 14).coerceIn(6, 24))
+        private set
+    /** 0 = steady, 1 = build up (crescendo), 2 = fade out. */
+    var rollShape by mutableIntStateOf(prefs.getInt("roll_shape", 1).coerceIn(0, 2))
+        private set
+    /** Slight random timing and volume, and the "weaker hand" alternates, so it sounds played by a person. */
+    var rollHumanize by mutableStateOf(prefs.getBoolean("roll_human", true))
+        private set
+    var rollGroups by mutableIntStateOf(prefs.getInt("roll_groups", ROLL_SNARE or ROLL_TOM or ROLL_CYMBAL))
+        private set
+
+    fun updateRollEnabled(on: Boolean) { rollEnabled = on; prefs.edit().putBoolean("roll_on", on).apply() }
+    fun updateRollDelay(ms: Int) { rollDelayMs = ms.coerceIn(150, 800) }
+    fun updateRollRate(r: Int) { rollRate = r.coerceIn(6, 24) }
+    fun saveRoll() { prefs.edit().putInt("roll_delay", rollDelayMs).putInt("roll_rate", rollRate).apply() }
+    fun updateRollShape(i: Int) { rollShape = i.coerceIn(0, 2); prefs.edit().putInt("roll_shape", rollShape).apply() }
+    fun updateRollHumanize(on: Boolean) { rollHumanize = on; prefs.edit().putBoolean("roll_human", on).apply() }
+    fun toggleRollGroup(bit: Int, on: Boolean) {
+        rollGroups = if (on) rollGroups or bit else rollGroups and bit.inv()
+        prefs.edit().putInt("roll_groups", rollGroups).apply()
+    }
+
+    private fun rollGroupOf(id: Int): Int {
+        val p = pads.getOrNull(id) ?: return 0
+        return when (p.type) {
+            PadType.SNARE, PadType.LOW_SNARE, PadType.SNARE_RIM, PadType.LOW_SNARE_RIM -> ROLL_SNARE
+            PadType.KICK -> ROLL_KICK
+            PadType.CLOSED_HAT, PadType.OPEN_HAT -> ROLL_HAT
+            PadType.CRASH, PadType.CRASH2, PadType.SPLASH, PadType.RIDE -> ROLL_CYMBAL
+            else -> ROLL_TOM
+        }
+    }
+
+    fun rollAllowed(id: Int): Boolean = rollEnabled && (rollGroups and rollGroupOf(id)) != 0
+
+    /**
+     * Runs while a finger stays on pad [id]: waits for the hold time, then keeps hitting the pad until the
+     * coroutine is cancelled (finger lifted). [startVel] is the velocity of the first touch.
+     */
+    suspend fun runRoll(id: Int, startVel: Float, onTick: () -> Unit) {
+        delay(rollDelayMs.toLong())
+        val t0 = SystemClock.elapsedRealtime()
+        var next = t0.toDouble()
+        var n = 0
+        while (true) {
+            val elapsed = (SystemClock.elapsedRealtime() - t0).toFloat()
+            // GHOST / ACCENT can be held in the middle of a roll
+            val base = when {
+                ghostHeld -> ghostLevel
+                accentHeld -> 1f
+                else -> startVel
+            }
+            val shaped = when (rollShape) {
+                1 -> base * (0.45f + 0.55f * (elapsed / 1500f).coerceAtMost(1f))
+                2 -> base * (1f - 0.65f * (elapsed / 2000f).coerceAtMost(1f))
+                else -> base
+            }
+            var vel = shaped
+            if (rollHumanize) {
+                vel *= (0.9f + Random.nextFloat() * 0.2f)
+                if (n % 2 == 1) vel *= 0.93f // the other hand is a little weaker
+            }
+            hit(id, vel.coerceIn(0.05f, 1f))
+            onTick()
+            n++
+            var interval = 1000.0 / rollRate
+            if (rollHumanize) interval *= 0.93 + Random.nextDouble() * 0.14
+            next += interval
+            delay((next - SystemClock.elapsedRealtime()).toLong().coerceAtLeast(1L))
+        }
+    }
 
     /** Called on finger-down. */
     fun hit(id: Int, vel: Float = 1f) {

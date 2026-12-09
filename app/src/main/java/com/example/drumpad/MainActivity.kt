@@ -87,6 +87,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -122,6 +123,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
@@ -187,7 +189,7 @@ object TouchInfo {
 
 // ------------------------------------------------------------------ screen
 
-private enum class Panel { NONE, SOUNDS, MIXER, LAYOUT, METRO, LOOK, SETTINGS, DYNAMICS }
+private enum class Panel { NONE, SOUNDS, MIXER, LAYOUT, METRO, LOOK, SETTINGS, DYNAMICS, ROLL }
 
 @Composable
 fun DrumApp(vm: DrumViewModel) {
@@ -207,6 +209,7 @@ fun DrumApp(vm: DrumViewModel) {
     val lookOpen = panel == Panel.LOOK
     val settingsOpen = panel == Panel.SETTINGS
     val dynamicsOpen = panel == Panel.DYNAMICS
+    val rollOpen = panel == Panel.ROLL
 
     Column(
         Modifier
@@ -220,10 +223,12 @@ fun DrumApp(vm: DrumViewModel) {
             metroOpen = metroOpen,
             settingsOpen = settingsOpen,
             dynamicsOpen = dynamicsOpen,
+            rollOpen = rollOpen,
             onMixer = { toggle(Panel.MIXER) },
             onMetro = { toggle(Panel.METRO) },
             onSettings = { toggle(Panel.SETTINGS) },
-            onDynamics = { toggle(Panel.DYNAMICS) }
+            onDynamics = { toggle(Panel.DYNAMICS) },
+            onRoll = { toggle(Panel.ROLL) }
         )
         if (trackOpen) TrackDialog(vm = vm, onClose = { trackOpen = false })
         KitArea(
@@ -248,6 +253,8 @@ fun DrumApp(vm: DrumViewModel) {
             onSettingsClose = { panel = Panel.NONE },
             dynamicsOpen = dynamicsOpen,
             onDynamicsClose = { panel = Panel.NONE },
+            rollOpen = rollOpen,
+            onRollClose = { panel = Panel.NONE },
             onOpenSounds = { panel = Panel.SOUNDS },
             onOpenLayout = { panel = Panel.LAYOUT },
             onOpenLook = { panel = Panel.LOOK },
@@ -300,6 +307,8 @@ private fun KitArea(
     onSettingsClose: () -> Unit,
     dynamicsOpen: Boolean,
     onDynamicsClose: () -> Unit,
+    rollOpen: Boolean,
+    onRollClose: () -> Unit,
     onOpenSounds: () -> Unit,
     onOpenLayout: () -> Unit,
     onOpenLook: () -> Unit,
@@ -309,26 +318,20 @@ private fun KitArea(
     modifier: Modifier = Modifier
 ) {
     Box(modifier) {
-        DrumKitView(
-            vm = vm,
-            onPadHit = onPadHit,
-            editMode = layoutOpen,
-            editSelected = editSelected,
-            onEditSelect = onEditSelect,
-            // While editing, the kit shrinks to the left of the panel so every pad stays reachable.
-            // The Look panel also shrinks the kit so you can watch the colours change.
-            modifier = Modifier.fillMaxSize().padding(
-                end = if (layoutOpen) LayoutPanelWidth else if (lookOpen) LookPanelWidth else 0.dp
+        Row(Modifier.fillMaxSize()) {
+            ModifierRail(vm)
+            DrumKitView(
+                vm = vm,
+                onPadHit = onPadHit,
+                editMode = layoutOpen,
+                editSelected = editSelected,
+                onEditSelect = onEditSelect,
+                // While editing, the kit shrinks to the left of the panel so every pad stays reachable.
+                // The Look panel also shrinks the kit so you can watch the colours change.
+                modifier = Modifier.weight(1f).fillMaxHeight().padding(
+                    end = if (layoutOpen) LayoutPanelWidth else if (lookOpen) LookPanelWidth else 0.dp
+                )
             )
-        )
-        if (!(panelOpen || layoutOpen || mixerOpen || metroOpen || lookOpen || settingsOpen)) { // also shown while the Dynamics panel is open
-            Row(
-                Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                HoldButton("GHOST", vm.ghostHeld, Color(0xFF7DD3FC)) { vm.ghostHeld = it }
-                HoldButton("ACCENT", vm.accentHeld, Ember) { vm.accentHeld = it }
-            }
         }
         AnimatedVisibility(
             visible = panelOpen,
@@ -386,6 +389,14 @@ private fun KitArea(
             )
         }
         AnimatedVisibility(
+            visible = rollOpen,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut()
+        ) {
+            RollPanel(vm = vm, onClose = onRollClose)
+        }
+        AnimatedVisibility(
             visible = dynamicsOpen,
             modifier = Modifier.align(Alignment.CenterEnd),
             enter = slideInHorizontally { it } + fadeIn(),
@@ -423,6 +434,7 @@ private val PanelBg = Color(0xF2111620)
 private val Muted = Color(0xFF9AA3B2)
 private val MetroYellow = Color(0xFFFACC15)
 private val TrackPurple = Color(0xFFA78BFA)
+private val RollRose = Color(0xFFFB7185)
 
 /** Pocket Drums logo mark: a drum head seen from above, with a sound burst in the middle. */
 @Composable
@@ -468,16 +480,47 @@ fun LogoMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
     }
 }
 
+/** Slim column on the left edge, next to the kit (not on top of the pads): GHOST, ACCENT and the ROLL switch. */
+@Composable
+private fun ModifierRail(vm: DrumViewModel) {
+    Column(
+        Modifier
+            .fillMaxHeight()
+            .width(78.dp)
+            .background(Color(0xFF0A0D13))
+            .padding(horizontal = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        HoldButton("GHOST", vm.ghostHeld, Color(0xFF7DD3FC), Modifier.fillMaxWidth().height(66.dp)) { vm.ghostHeld = it }
+        HoldButton("ACCENT", vm.accentHeld, Ember, Modifier.fillMaxWidth().height(66.dp)) { vm.accentHeld = it }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(66.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (vm.rollEnabled) RollRose.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f))
+                .border(1.dp, if (vm.rollEnabled) RollRose else Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
+                .clickable { vm.updateRollEnabled(!vm.rollEnabled) },
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("ROLL", color = if (vm.rollEnabled) RollRose else Color(0xFFE5E7EB), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(if (vm.rollEnabled) "on" else "off", color = Muted, fontSize = 10.sp)
+            }
+        }
+    }
+}
+
 /** A button that is active only while a finger is held on it, so the other hand can keep playing pads. */
 @Composable
-private fun HoldButton(label: String, active: Boolean, color: Color, onHold: (Boolean) -> Unit) {
+private fun HoldButton(label: String, active: Boolean, color: Color, modifier: Modifier, onHold: (Boolean) -> Unit) {
     val hold by rememberUpdatedState(onHold)
     Box(
-        Modifier
-            .size(width = 88.dp, height = 44.dp)
-            .clip(RoundedCornerShape(22.dp))
+        modifier
+            .clip(RoundedCornerShape(16.dp))
             .background(if (active) color.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.08f))
-            .border(1.dp, if (active) color else Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+            .border(1.dp, if (active) color else Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false).consume()
@@ -491,7 +534,7 @@ private fun HoldButton(label: String, active: Boolean, color: Color, onHold: (Bo
             },
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = if (active) color else Color(0xFFE5E7EB), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = if (active) color else Color(0xFFE5E7EB), fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -526,10 +569,12 @@ private fun TopBar(
     metroOpen: Boolean,
     settingsOpen: Boolean,
     dynamicsOpen: Boolean,
+    rollOpen: Boolean,
     onMixer: () -> Unit,
     onMetro: () -> Unit,
     onSettings: () -> Unit,
-    onDynamics: () -> Unit
+    onDynamics: () -> Unit,
+    onRoll: () -> Unit
 ) {
     val recording = vm.isRecording
     val pulse by rememberInfiniteTransition(label = "rec").animateFloat(
@@ -581,6 +626,16 @@ private fun TopBar(
                         val x = w * (0.14f + 0.24f * i)
                         val top = h * (0.8f - 0.2f * i)
                         drawLine(Sky, Offset(x, h * 0.92f), Offset(x, top), strokeWidth = 3f, cap = StrokeCap.Round)
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            BarButton("Roll", RollRose, active = rollOpen || vm.rollEnabled, onClick = onRoll) {
+                Canvas(Modifier.size(18.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    for (i in 0 until 5) {
+                        drawCircle(RollRose, w * (0.075f + 0.012f * i), Offset(w * (0.1f + 0.2f * i), h * 0.5f))
                     }
                 }
             }
@@ -843,7 +898,7 @@ private fun DynamicsPanel(vm: DrumViewModel, onClose: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text("Ghost notes and accents", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("Hold GHOST (bottom left of the kit) to play any pad as a quiet ghost note, or ACCENT for a full-force hit, while your other hand plays.", fontSize = 11.sp, color = Muted)
+                Text("Hold GHOST (left side of the screen) to play any pad as a quiet ghost note, or ACCENT for a full-force hit, while your other hand plays.", fontSize = 11.sp, color = Muted)
                 ParamSlider(
                     label = "Ghost note level", valueText = "${(vm.ghostLevel * 100).roundToInt()}%",
                     value = vm.ghostLevel, range = 0.1f..0.6f,
@@ -851,6 +906,112 @@ private fun DynamicsPanel(vm: DrumViewModel, onClose: () -> Unit) {
                     onDone = { vm.saveGhostLevel() }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun RollPanel(vm: DrumViewModel, onClose: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxHeight()
+            .width(340.dp)
+            .pointerInput(Unit) { detectTapGestures { } }, // swallow touches so pads underneath don't fire
+        color = PanelBg,
+        shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+    ) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Roll", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Keep a finger on a pad to roll", fontSize = 12.sp, color = Muted)
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Roll on hold", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Same as the ROLL button on the left", fontSize = 11.sp, color = Muted)
+                }
+                Switch(
+                    checked = vm.rollEnabled,
+                    onCheckedChange = { vm.updateRollEnabled(it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = RollRose, checkedThumbColor = Cream)
+                )
+            }
+
+            ParamSlider(
+                label = "Hold before rolling", valueText = "${vm.rollDelayMs} ms",
+                value = vm.rollDelayMs.toFloat(), range = 150f..800f,
+                onChange = { vm.updateRollDelay(it.roundToInt()) },
+                onDone = { vm.saveRoll() }
+            )
+            ParamSlider(
+                label = "Speed", valueText = "${vm.rollRate} hits / sec",
+                value = vm.rollRate.toFloat(), range = 6f..24f,
+                onChange = { vm.updateRollRate(it.roundToInt()) },
+                onDone = { vm.saveRoll() }
+            )
+
+            SectionLabel("Loudness while rolling")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Steady", "Build up", "Fade out").forEachIndexed { i, name ->
+                    val on = vm.rollShape == i
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (on) RollRose.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f))
+                            .border(1.dp, if (on) RollRose else Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                            .clickable { vm.updateRollShape(i) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(name, color = if (on) RollRose else Color(0xFFE5E7EB), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Natural feel", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Slightly uneven timing and volume, like two hands", fontSize = 11.sp, color = Muted)
+                }
+                Switch(
+                    checked = vm.rollHumanize,
+                    onCheckedChange = { vm.updateRollHumanize(it) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = RollRose, checkedThumbColor = Cream)
+                )
+            }
+
+            SectionLabel("Pads that roll")
+            listOf(
+                ROLL_SNARE to "Snares",
+                ROLL_TOM to "Toms",
+                ROLL_KICK to "Kicks",
+                ROLL_HAT to "Hi-hats",
+                ROLL_CYMBAL to "Cymbals"
+            ).forEach { (bit, name) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = (vm.rollGroups and bit) != 0,
+                        onCheckedChange = { vm.toggleRollGroup(bit, it) },
+                        colors = SwitchDefaults.colors(checkedTrackColor = RollRose, checkedThumbColor = Cream)
+                    )
+                }
+            }
+            Text(
+                "Tip: hold GHOST or ACCENT while rolling to change the volume in the middle of a roll.",
+                fontSize = 11.sp, color = Muted
+            )
         }
     }
 }
@@ -886,6 +1047,7 @@ private fun DrumKitView(
     val onHit by rememberUpdatedState(onPadHit)
     val onSelect by rememberUpdatedState(onEditSelect)
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
 
     // Flash/scale animation for every sound that plays (touch, playback, preview)
     LaunchedEffect(vm) {
@@ -1021,14 +1183,23 @@ private fun DrumKitView(
                     } else {
                         // Play: a pad fires on finger DOWN, and every additional finger that lands
                         // while others are held fires too. The outer ring of a drum fires its rim sound.
-                        fun fire(pos: Offset) {
+                        // A finger that stays on a pad starts a roll (see the Roll menu).
+                        val rolls = HashMap<androidx.compose.ui.input.pointer.PointerId, Job>()
+
+                        fun fire(pos: Offset, ptr: androidx.compose.ui.input.pointer.PointerId) {
                             val dist = FloatArray(1)
                             var id = pickPad(vm.pads, pos, s, offX, offY, dist)
                             if (id >= 0) {
                                 val hit = vm.pads[id]
                                 if (hit.rimId >= 0 && dist[0] >= DrumKit.RIM_START) id = hit.rimId
-                                vm.hit(id, vm.padVelocity(TouchInfo.pressure, TouchInfo.size))
+                                val vel = vm.padVelocity(TouchInfo.pressure, TouchInfo.size)
+                                vm.hit(id, vel)
                                 onHit(id)
+                                if (vm.rollAllowed(id)) {
+                                    val padId = id
+                                    rolls.remove(ptr)?.cancel()
+                                    rolls[ptr] = scope.launch { vm.runRoll(padId, vel) { onHit(padId) } }
+                                }
                             }
                         }
 
@@ -1036,18 +1207,24 @@ private fun DrumKitView(
                             val first = awaitFirstDown(requireUnconsumed = false)
                             first.consume()
                             val active = hashSetOf(first.id)
-                            fire(first.position)
-                            do {
-                                val event = awaitPointerEvent()
-                                for (c in event.changes) {
-                                    if (c.changedToDown() && active.add(c.id)) {
-                                        fire(c.position)
-                                        c.consume()
-                                    } else if (c.changedToUp()) {
-                                        active.remove(c.id)
+                            try {
+                                fire(first.position, first.id)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    for (c in event.changes) {
+                                        if (c.changedToDown() && active.add(c.id)) {
+                                            fire(c.position, c.id)
+                                            c.consume()
+                                        } else if (!c.pressed) {
+                                            active.remove(c.id)
+                                            rolls.remove(c.id)?.cancel()
+                                        }
                                     }
-                                }
-                            } while (event.changes.any { it.pressed })
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                rolls.values.forEach { it.cancel() }
+                                rolls.clear()
+                            }
                         }
                     }
                 }

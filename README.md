@@ -74,6 +74,12 @@ Tap **Dynamics** in the top bar (it has its own panel, separate from Sounds).
 - Velocity also goes out over MIDI, and recorded takes keep it, so ghost notes play back and reach FL Studio.
 - A live meter at the top of the Dynamics panel shows the velocity (0-127) of your last hit, so you can tune the settings while tapping pads.
 
+## Roll
+Keep a finger on a pad and it rolls. Open **Roll** in the top bar to set the hold time before it starts, the speed,
+whether it builds up, stays steady or fades out, a "natural feel" option (uneven timing and volume), and which
+pads roll (snares, toms, kicks, hi-hats, cymbals). The ROLL button on the left edge turns rolling on and off.
+GHOST and ACCENT now sit in a slim column on the left edge, so they no longer cover any pads.
+
 ## Custom WAV sounds
 Open the sound menu (the menu icon), pick a pad, and tap **Load WAV**. Any PCM/float .wav works
 (8/16/24/32-bit, mono or stereo, any sample rate; the first 8 seconds are used). The sound is
