@@ -34,6 +34,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -313,6 +314,15 @@ private fun KitArea(
                 end = if (layoutOpen) LayoutPanelWidth else if (lookOpen) LookPanelWidth else 0.dp
             )
         )
+        if (!(panelOpen || layoutOpen || mixerOpen || metroOpen || lookOpen || settingsOpen)) {
+            Row(
+                Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HoldButton("GHOST", vm.ghostHeld, Color(0xFF7DD3FC)) { vm.ghostHeld = it }
+                HoldButton("ACCENT", vm.accentHeld, Ember) { vm.accentHeld = it }
+            }
+        }
         AnimatedVisibility(
             visible = panelOpen,
             modifier = Modifier.align(Alignment.CenterEnd),
@@ -440,6 +450,33 @@ fun LogoMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
                 cornerRadius = CornerRadius(bw / 2f)
             )
         }
+    }
+}
+
+/** A button that is active only while a finger is held on it, so the other hand can keep playing pads. */
+@Composable
+private fun HoldButton(label: String, active: Boolean, color: Color, onHold: (Boolean) -> Unit) {
+    val hold by rememberUpdatedState(onHold)
+    Box(
+        Modifier
+            .size(width = 88.dp, height = 44.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (active) color.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.08f))
+            .border(1.dp, if (active) color else Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false).consume()
+                    hold(true)
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        hold(false)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = if (active) color else Color(0xFFE5E7EB), fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -836,7 +873,7 @@ private fun DrumKitView(
                             if (id >= 0) {
                                 val hit = vm.pads[id]
                                 if (hit.rimId >= 0 && dist[0] >= DrumKit.RIM_START) id = hit.rimId
-                                vm.hit(id, vm.touchVelocity(TouchInfo.pressure, TouchInfo.size))
+                                vm.hit(id, vm.padVelocity(TouchInfo.pressure, TouchInfo.size))
                                 onHit(id)
                             }
                         }
@@ -1227,11 +1264,52 @@ private fun CustomizePanel(
                         onChange = { vm.updateTouchStrength(it) },
                         onDone = { vm.saveTouchStrength() }
                     )
+                    ParamSlider(
+                        label = "Curve", valueText = when {
+                            vm.touchCurve < 0.4f -> "needs harder hits"
+                            vm.touchCurve > 0.6f -> "loud more easily"
+                            else -> "linear"
+                        },
+                        value = vm.touchCurve, range = 0f..1f,
+                        onChange = { vm.updateTouchCurve(it) },
+                        onDone = { vm.saveTouchCurve() }
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Darker tone for soft hits", color = Color.White, fontSize = 13.sp)
+                            Text("Soft hits get shorter and duller, not only quieter", fontSize = 11.sp, color = Muted)
+                        }
+                        Switch(
+                            checked = vm.softTimbre,
+                            onCheckedChange = { vm.updateSoftTimbre(it) },
+                            colors = SwitchDefaults.colors(checkedTrackColor = Ember, checkedThumbColor = Cream)
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Screen reports: ${vm.touchSource}", fontSize = 11.sp, color = Muted, modifier = Modifier.weight(1f))
                         TextButton(onClick = { vm.resetTouchCalibration() }) { Text("Relearn", fontSize = 12.sp) }
                     }
+                    if (vm.lastHitText.isNotEmpty()) Text(vm.lastHitText, fontSize = 11.sp, color = Muted)
                 }
+            }
+
+            // Ghost notes
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("Ghost notes and accents", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Hold GHOST (bottom left of the kit) to play any pad as a quiet ghost note, or ACCENT for a full-force hit, while your other hand plays.", fontSize = 11.sp, color = Muted)
+                ParamSlider(
+                    label = "Ghost note level", valueText = "${(vm.ghostLevel * 100).roundToInt()}%",
+                    value = vm.ghostLevel, range = 0.1f..0.6f,
+                    onChange = { vm.updateGhostLevel(it) },
+                    onDone = { vm.saveGhostLevel() }
+                )
             }
 
             // Custom WAV sound

@@ -42,6 +42,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.hypot
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** One drum/cymbal on the kit. cx, cy, r are in the kit's reference space (REF_W x REF_H). */
@@ -524,7 +525,54 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
             return 1f
         }
         if (touchSource != src) touchSource = src
-        return (1f - touchStrength * 0.9f * (1f - n.coerceIn(0f, 1f))).coerceIn(0.05f, 1f)
+        val shaped = n.coerceIn(0f, 1f).pow(2f.pow(1f - 2f * touchCurve)) // curve 0.5 = linear
+        return (1f - touchStrength * 0.9f * (1f - shaped)).coerceIn(0.05f, 1f)
+    }
+
+    // ---------- dynamics: curve, soft timbre, ghost notes, accents ----------
+
+    /** 0 = you have to hit harder for loud sounds, 0.5 = linear, 1 = loud sounds come easily. */
+    var touchCurve by mutableStateOf(prefs.getFloat("touch_curve", 0.5f).coerceIn(0f, 1f))
+        private set
+    /** Soft hits get a darker, shorter sound instead of only being quieter. */
+    var softTimbre by mutableStateOf(prefs.getBoolean("soft_timbre", true))
+        private set
+    /** Velocity (0..1) of a ghost note, played while the GHOST button is held. */
+    var ghostLevel by mutableStateOf(prefs.getFloat("ghost_level", 0.3f).coerceIn(0.1f, 0.6f))
+        private set
+    /** Held-down modifier buttons on the kit. */
+    var ghostHeld by mutableStateOf(false)
+    var accentHeld by mutableStateOf(false)
+    /** Velocity of the last pad hit, shown in the Sounds menu. */
+    var lastHitText by mutableStateOf("")
+        private set
+
+    init { engine.setDynamicTimbre(softTimbre) }
+
+    fun updateTouchCurve(v: Float) { touchCurve = v.coerceIn(0f, 1f) }
+    fun saveTouchCurve() { prefs.edit().putFloat("touch_curve", touchCurve).apply() }
+
+    fun updateSoftTimbre(on: Boolean) {
+        softTimbre = on
+        engine.setDynamicTimbre(on)
+        prefs.edit().putBoolean("soft_timbre", on).apply()
+    }
+
+    fun updateGhostLevel(v: Float) { ghostLevel = v.coerceIn(0.1f, 0.6f) }
+    fun saveGhostLevel() { prefs.edit().putFloat("ghost_level", ghostLevel).apply() }
+
+    /**
+     * Velocity for one finger-down on a pad: a fixed soft level while GHOST is held, full while ACCENT is held,
+     * otherwise from touch pressure / finger size.
+     */
+    fun padVelocity(pressure: Float, size: Float): Float {
+        val v = when {
+            ghostHeld -> ghostLevel
+            accentHeld -> 1f
+            else -> touchVelocity(pressure, size)
+        }
+        lastHitText = "Last hit: ${(v * 127f).roundToInt()} / 127" + if (ghostHeld) " (ghost)" else if (accentHeld) " (accent)" else ""
+        return v
     }
 
     // ---------- playing ----------

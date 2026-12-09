@@ -64,6 +64,16 @@ Tap **MIXER** in the top bar. There is one knob per drum/cymbal plus a MASTER kn
 Drag a knob up/down to change its volume live; tap it to hear the pad. Levels are saved,
 and they also scale the MIDI velocity sent to FL Studio.
 
+## Dynamics, ghost notes and accents
+Open the **Sounds** menu and look at *Touch strength* and *Ghost notes and accents*.
+- **Curve:** reshapes how hard you must tap for loud hits (harder / linear / easier).
+- **Darker tone for soft hits:** soft hits crossfade to a duller, shorter version of the sound, like a real drum.
+  Turn it off to get plain volume changes only.
+- **GHOST button** (bottom left of the kit): while held, every hit is a quiet ghost note (level is adjustable).
+  **ACCENT** forces a full-force hit. Hold one with a thumb and play with the other fingers.
+- Velocity also goes out over MIDI, and recorded takes keep it, so ghost notes play back and reach FL Studio.
+- The Sounds menu shows the velocity (0-127) of your last hit.
+
 ## Custom WAV sounds
 Open the sound menu (the menu icon), pick a pad, and tap **Load WAV**. Any PCM/float .wav works
 (8/16/24/32-bit, mono or stereo, any sample rate; the first 8 seconds are used). The sound is

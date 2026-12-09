@@ -203,6 +203,30 @@ object DrumSynth {
         return toPcm(out, p.volume.toDouble().coerceIn(0.0, 1.0))
     }
 
+    /**
+     * The "soft hit" version of a rendered sound: darker (two low-pass stages) and with a faster decay,
+     * which is what a real drum does when it is hit gently. The engine crossfades between this and the
+     * normal sound according to hit velocity, so soft hits and ghost notes are not just quieter copies.
+     */
+    fun softVariant(src: ShortArray): ShortArray {
+        val n = src.size
+        if (n == 0) return src
+        val rc = 1.0 / (TWO_PI * 3200.0)
+        val dt = 1.0 / SR
+        val a = dt / (rc + dt)
+        val tau = max(n * 0.35, SR * 0.15) // decay time constant in samples
+        var y1 = 0.0
+        var y2 = 0.0
+        val out = ShortArray(n)
+        for (i in 0 until n) {
+            y1 += a * (src[i] - y1)
+            y2 += a * (y1 - y2)
+            val v = y2 * 1.15 * exp(-i / tau)
+            out[i] = v.coerceIn(-32767.0, 32767.0).toInt().toShort()
+        }
+        return out
+    }
+
     // ---------- helpers ----------
 
     private fun attack(t: Double, a: Double) = if (t >= a) 1.0 else t / a
