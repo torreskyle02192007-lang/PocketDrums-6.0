@@ -65,7 +65,7 @@ Drag a knob up/down to change its volume live; tap it to hear the pad. Levels ar
 and they also scale the MIDI velocity sent to FL Studio.
 
 ## Dynamics, ghost notes and accents
-Tap **Dynamics** in the top bar (it has its own panel, separate from Sounds).
+Open the gear icon, then **Dynamics** (its own panel, separate from Sounds).
 - **Curve:** reshapes how hard you must tap for loud hits (harder / linear / easier).
 - **Darker tone for soft hits:** soft hits crossfade to a duller, shorter version of the sound, like a real drum.
   Turn it off to get plain volume changes only.
@@ -75,7 +75,7 @@ Tap **Dynamics** in the top bar (it has its own panel, separate from Sounds).
 - A live meter at the top of the Dynamics panel shows the velocity (0-127) of your last hit, so you can tune the settings while tapping pads.
 
 ## Roll
-Keep a finger on a pad and it rolls. Open **Roll** in the top bar to set the hold time before it starts, the speed,
+Keep a finger on a pad and it rolls. Open the gear icon, then **Roll**, to set the hold time before it starts, the speed,
 whether it builds up, stays steady or fades out, a "natural feel" option (uneven timing and volume), and which
 pads roll (snares, toms, kicks, hi-hats, cymbals). The ROLL button on the left edge turns rolling on and off.
 GHOST and ACCENT now sit in a slim column on the left edge, so they no longer cover any pads.
@@ -88,7 +88,7 @@ barely. Closing the hi-hat stops an open hi-hat from swinging. Switch it off und
 ## Side buttons
 GHOST, ACCENT and ROLL live in a slim column next to the kit. Under **Settings > Side buttons** you can hide the whole
 column, show or hide each button, move it to the left or right edge, and make the buttons smaller.
-Settings also has shortcuts to the Dynamics and Roll menus.
+The Dynamics and Roll menus are opened from Settings (gear icon), which keeps the top bar uncluttered.
 
 ## Custom WAV sounds
 Open the sound menu (the menu icon), pick a pad, and tap **Load WAV**. Any PCM/float .wav works
