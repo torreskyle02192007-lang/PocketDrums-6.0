@@ -90,6 +90,13 @@ GHOST, ACCENT and ROLL live in a slim column next to the kit. Under **Settings >
 column, show or hide each button, move it to the left or right edge, and make the buttons smaller.
 The Dynamics and Roll menus are opened from Settings (gear icon), which keeps the top bar uncluttered.
 
+## Low-latency drum engine
+All pads play through one low-latency audio stream with a small software mixer (about 4 ms blocks), at the
+phone's native sample rate. Earlier versions used many separate AudioTracks, and Android only gives a few of
+those the fast path, so some pads played late, especially while a backing track was running. The mixer also
+adjusts its own buffer if the phone glitches. Replaying a recording over a backing track now compensates for
+the difference between the song's and the drums' output delay. Bluetooth headphones still add their own delay.
+
 ## Custom WAV sounds
 Open the sound menu (the menu icon), pick a pad, and tap **Load WAV**. Any PCM/float .wav works
 (8/16/24/32-bit, mono or stereo, any sample rate; the first 8 seconds are used). The sound is

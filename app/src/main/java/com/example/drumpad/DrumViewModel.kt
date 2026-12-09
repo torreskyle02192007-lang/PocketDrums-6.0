@@ -273,11 +273,15 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Call from the activity's onStart / onStop. */
-    fun onForeground() = keepAlive.start()
+    fun onForeground() {
+        engine.wake()
+        keepAlive.start()
+    }
     fun onBackground() {
         stopMetronome()
         stopAllPlayback()
         keepAlive.stop()
+        engine.sleep()
     }
 
     fun loadTrack(uri: Uri) {
@@ -360,6 +364,16 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
 
     /** How late the song is heard compared with when it was written; hits are timed against what the player heard. */
     private fun heardDelayMs(): Long = if (trackName != null) (backing.latencyMs + syncOffsetMs).toLong() else 0L
+
+    /**
+     * The song is heard [BackingTrack.latencyMs] after it is written, a drum hit [DrumEngine.outputLatencyMs] after.
+     * Firing drums that much later (or earlier) when replaying keeps them on the beat of the song.
+     */
+    private fun playbackLeadMs(): Long {
+        val song = backing.latencyMs
+        val drums = engine.outputLatencyMs
+        return if (song > 0 && drums > 0) (song - drums).coerceIn(-50, 250).toLong() else 0L
+    }
 
     private val recorded = mutableListOf<Triple<Long, Int, Float>>()
     private var recordStart = 0L
@@ -1554,8 +1568,9 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         playJob = scope.launch {
             try {
                 val start = startBacking()
+                val lead = playbackLeadMs()
                 for ((t, id, v) in events) {
-                    val wait = t - (SystemClock.elapsedRealtime() - start)
+                    val wait = t + lead - (SystemClock.elapsedRealtime() - start)
                     if (wait > 0) delay(wait)
                     fire(id, v)
                 }
