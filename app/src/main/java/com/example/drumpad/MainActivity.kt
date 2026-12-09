@@ -91,14 +91,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -111,6 +114,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -119,6 +123,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -626,6 +631,22 @@ private fun DrumKitView(
 
         // Stage: dark backdrop with a soft spotlight, then the mat
         Canvas(Modifier.fillMaxSize()) {
+            val bg = vm.stageBg
+            if (bg != null) {
+                // picture backdrop, scaled to cover the whole stage
+                val k = max(size.width / bg.width, size.height / bg.height)
+                val dw = (bg.width * k).roundToInt()
+                val dh = (bg.height * k).roundToInt()
+                drawImage(
+                    bg,
+                    srcOffset = IntOffset.Zero, srcSize = IntSize(bg.width, bg.height),
+                    dstOffset = IntOffset(((size.width - dw) / 2f).roundToInt(), ((size.height - dh) / 2f).roundToInt()),
+                    dstSize = IntSize(dw, dh),
+                    filterQuality = FilterQuality.Medium
+                )
+                drawRect(Color.Black.copy(alpha = 0.15f))
+                return@Canvas
+            }
             drawRect(Brush.verticalGradient(listOf(Color(0xFF10141D), Color(0xFF07090E))))
             drawRect(
                 Brush.radialGradient(
@@ -658,6 +679,7 @@ private fun DrumKitView(
                     pad = pad,
                     flash = flashOf(pad.id),
                     rimFlash = if (pad.rimId >= 0) flashOf(pad.rimId) else null,
+                    skin = vm.skins[pad.id],
                     modifier = Modifier
                         .offset {
                             IntOffset(
@@ -764,6 +786,7 @@ private fun PadView(
     pad: Pad,
     flash: Animatable<Float, AnimationVector1D>,
     rimFlash: Animatable<Float, AnimationVector1D>?,
+    skin: PadSkin?,
     modifier: Modifier
 ) {
     val paint = remember {
@@ -781,7 +804,18 @@ private fun PadView(
     ) {
         val r = size.minDimension / 2f
         val c = center
-        if (pad.isCymbal) drawCymbal(c, r, pad.color) else drawDrum(c, r, pad.color, pad.head)
+        if (skin != null) {
+            val img = skin.image
+            val draw = {
+                drawImage(
+                    img,
+                    srcOffset = IntOffset.Zero, srcSize = IntSize(img.width, img.height),
+                    dstOffset = IntOffset.Zero, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                    filterQuality = FilterQuality.Medium
+                )
+            }
+            if (skin.round) clipPath(Path().apply { addOval(Rect(c, r)) }) { draw() } else draw()
+        } else if (pad.isCymbal) drawCymbal(c, r, pad.color) else drawDrum(c, r, pad.color, pad.head)
 
         if (pad.showText && pad.shown.isNotEmpty()) {
             paint.textSize = r * 0.2f
@@ -790,10 +824,12 @@ private fun PadView(
             if (tw > r * 1.5f) paint.textSize = paint.textSize * (r * 1.5f / tw)
             val headLum = pad.head.red * 0.299f + pad.head.green * 0.587f + pad.head.blue * 0.114f
             paint.color = when {
+                skin != null -> 0xFFFFFFFF.toInt() // on a picture: white text with a dark outline glow
                 pad.isCymbal -> 0xCC2B1608.toInt()
                 headLum > 0.6f -> 0xFF14161B.toInt() // light heads get dark text
                 else -> 0xFFFFFFFF.toInt()
             }
+            if (skin != null) paint.setShadowLayer(r * 0.05f, 0f, 0f, 0xDD000000.toInt()) else paint.clearShadowLayer()
             drawIntoCanvas {
                 it.nativeCanvas.drawText(pad.shown, c.x, c.y + r * 0.6f, paint)
             }
@@ -1678,6 +1714,16 @@ private fun LookPanel(
     var confirmReset by remember { mutableStateOf(false) }
     val onKit = vm.pads.filter { !it.hidden && it.enabled }
     val pad = onKit.firstOrNull { it.id == selected } ?: onKit.firstOrNull()
+    var pickFor by remember { mutableIntStateOf(0) }
+    val picPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.loadPadPicture(pickFor, uri)
+    }
+    val packPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importKitPack(uri)
+    }
+    val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.loadStageBackground(uri)
+    }
     var target by remember(pad?.id) { mutableIntStateOf(0) } // 0 = rim / band, 1 = head
 
     Surface(
@@ -1713,6 +1759,22 @@ private fun LookPanel(
                 LookThemes.all.forEach { t -> ThemeCard(t) { vm.applyTheme(t) } }
             }
 
+            SectionLabel("Picture kit")
+            Text(
+                "Import a .realdrum kit (or a .zip with one inside) to give every drum and cymbal its own picture, plus the background.",
+                fontSize = 12.sp, color = Muted
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = LookPink, contentColor = Ink),
+                    onClick = { packPicker.launch(arrayOf("*/*")) }
+                ) { Text("Import kit") }
+                if (vm.skins.isNotEmpty() || vm.stageBg != null) {
+                    OutlinedButton(onClick = { vm.removeAllPictures() }) { Text("Remove pictures") }
+                }
+            }
+            if (vm.skinStatus.isNotEmpty()) Text(vm.skinStatus, fontSize = 12.sp, color = Color(0xFFF59E0B))
+
             SectionLabel("Pad")
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
@@ -1731,6 +1793,27 @@ private fun LookPanel(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(12.dp).clip(CircleShape).background(pad.color))
                     Text(pad.label, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+
+                // Picture for this pad
+                val skin = vm.skins[pad.id]
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = LookPink, contentColor = Ink),
+                        onClick = { pickFor = pad.id; picPicker.launch(arrayOf("image/*")) }
+                    ) { Text(if (skin != null) "Change picture" else "Choose picture") }
+                    if (skin != null) OutlinedButton(onClick = { vm.removePadPicture(pad.id) }) { Text("Remove") }
+                }
+                if (skin != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Crop to circle", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = skin.round,
+                            onCheckedChange = { vm.togglePictureRound(pad.id, it) },
+                            colors = SwitchDefaults.colors(checkedTrackColor = Ember, checkedThumbColor = Cream)
+                        )
+                    }
+                    Text("Colors below are hidden while a picture is on this pad.", fontSize = 11.sp, color = Muted)
                 }
 
                 val tgt = if (pad.isCymbal) 0 else target
@@ -1771,6 +1854,13 @@ private fun LookPanel(
             }
 
             SectionLabel("Stage")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = LookPink, contentColor = Ink),
+                    onClick = { bgPicker.launch(arrayOf("image/*")) }
+                ) { Text(if (vm.stageBg != null) "Change background" else "Background picture") }
+                if (vm.stageBg != null) OutlinedButton(onClick = { vm.removeStageBackground() }) { Text("Remove") }
+            }
             Text("Spotlight", color = Color(0xFFD1D5DB), fontSize = 13.sp)
             ColorPicker(
                 color = vm.stageSpot, sliders = false,

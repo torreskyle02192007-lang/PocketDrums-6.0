@@ -50,7 +50,12 @@ Tap **LOOK** in the top bar. The kit shrinks to the left of the panel so you can
 - **Per pad:** tap a pad on the kit (or a chip) and change its **Rim** and **Drum head** color (cymbals have a band color).
   Pick a swatch or drag the Hue / Saturation / Brightness bars.
 - **Label:** rename the text painted on the pad (max 12 characters) or switch it off. Text turns dark on light drum heads.
-- **Stage:** spotlight glow and mat color.
+- **Pictures:** every pad can show a picture instead of the painted drum.
+  - *Picture kit > Import kit* loads a `.realdrum` kit (or a `.zip` that contains one, like IV_OF_SPADES.zip). Each drum and cymbal
+    gets its own picture and the kit's background replaces the stage. Only the pictures are used, not the sounds in the pack.
+  - *Pad > Choose picture* puts any photo on the selected pad (centre-cropped to a square). *Crop to circle* clips it to the pad.
+  - *Remove pictures* / *Remove* go back to the painted look.
+- **Stage:** spotlight glow and mat color, or a *Background picture* of your own.
 - **Reset this pad's look** / **Reset all looks** go back to the factory colors. Layout and sounds are not touched.
 Everything is saved automatically. Pads you add in the layout editor can be restyled too, and *Reset layout* keeps your colors.
 

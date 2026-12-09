@@ -2,6 +2,9 @@ package com.example.drumpad
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.os.Handler
@@ -10,9 +13,12 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
@@ -27,7 +33,11 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.zip.ZipInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -128,6 +138,9 @@ object DrumKit {
         }
     }
 }
+
+/** A picture drawn instead of the painted drum / cymbal. [round] clips it to the pad's circle. */
+class PadSkin(val image: ImageBitmap, val round: Boolean)
 
 /** A whole-kit colour scheme. [factory] = the original colours (colors is only used for the preview dots). */
 class LookTheme(
@@ -726,6 +739,8 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
             engine.remove(id)
             samples.remove(id)
             try { sampleFile(id).delete() } catch (e: Exception) { }
+            skins.remove(id)
+            try { skinFile(id).delete() } catch (e: Exception) { }
             pads.removeAt(id)
             gains.removeAt(id)
             params.removeAt(id)
@@ -860,7 +875,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun clearLookPrefs(e: android.content.SharedPreferences.Editor, id: Int) {
         val k = "pad${id}_"
-        e.remove(k + "acolor").remove(k + "ahead").remove(k + "ashown").remove(k + "atext")
+        e.remove(k + "acolor").remove(k + "ahead").remove(k + "ashown").remove(k + "atext").remove(k + "askinround")
     }
 
     /** Puts one pad's colours and label back to how it came. */
@@ -871,6 +886,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         val e = prefs.edit()
         clearLookPrefs(e, id)
         e.apply()
+        removePadPicture(id)
         lookVersion++
     }
 
@@ -887,6 +903,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
         stageMat = DrumKit.DEFAULT_MAT
         e.remove("look_spot").remove("look_mat")
         e.apply()
+        removeAllPictures()
         lookVersion++
     }
 
@@ -924,6 +941,236 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun saveStage() {
         prefs.edit().putInt("look_spot", stageSpot.toArgb()).putInt("look_mat", stageMat.toArgb()).apply()
+    }
+
+    // ---------- pictures (skins) ----------
+
+    /** Picture on each pad, by pad id. A pad with no entry is drawn with the painted look. */
+    val skins = mutableStateMapOf<Int, PadSkin>()
+
+    /** Picture behind the kit (null = the colour stage). */
+    var stageBg by mutableStateOf<ImageBitmap?>(null)
+        private set
+
+    /** Progress / error text for picture loading. */
+    var skinStatus by mutableStateOf("")
+        private set
+
+    private fun skinDir(): File = File(appCtx.filesDir, "skins").apply { mkdirs() }
+    private fun skinFile(id: Int): File = File(skinDir(), "pad$id.png")
+    private fun bgFile(): File = File(skinDir(), "stage_bg.jpg")
+
+    init {
+        // Load saved pictures in the background, then show them.
+        val ids = pads.map { it.id }
+        scope.launch {
+            ids.forEach { id ->
+                val f = skinFile(id)
+                if (!f.exists()) return@forEach
+                val bmp = try { BitmapFactory.decodeFile(f.path) } catch (e: Exception) { null } ?: return@forEach
+                val round = prefs.getBoolean("pad${id}_askinround", true)
+                withContext(Dispatchers.Main) { skins[id] = PadSkin(bmp.asImageBitmap(), round) }
+            }
+            val bf = bgFile()
+            if (bf.exists()) {
+                val bmp = try { BitmapFactory.decodeFile(bf.path) } catch (e: Exception) { null }
+                if (bmp != null) withContext(Dispatchers.Main) { stageBg = bmp.asImageBitmap() }
+            }
+        }
+    }
+
+    /** Decodes, honours the photo's rotation, centre-crops to a square and shrinks to at most [max] px. */
+    private fun decodeSquare(bytes: ByteArray, max: Int = 512): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= max) sample *= 2
+        var bmp = BitmapFactory.decodeByteArray(
+            bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }
+        ) ?: return null
+        val deg = try {
+            when (android.media.ExifInterface(ByteArrayInputStream(bytes))
+                .getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
+                6 -> 90f
+                3 -> 180f
+                8 -> 270f
+                else -> 0f
+            }
+        } catch (e: Exception) { 0f }
+        if (deg != 0f) {
+            bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg) }, true)
+        }
+        val side = minOf(bmp.width, bmp.height)
+        val sq = if (bmp.width == bmp.height) bmp
+        else Bitmap.createBitmap(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side)
+        return if (side > max) Bitmap.createScaledBitmap(sq, max, max, true) else sq
+    }
+
+    /** Decodes a wide picture for the stage backdrop (no crop), at most [maxW] px wide. */
+    private fun decodeWide(bytes: ByteArray, maxW: Int = 1600): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= maxW) sample *= 2
+        val bmp = BitmapFactory.decodeByteArray(
+            bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }
+        ) ?: return null
+        return if (bmp.width > maxW) {
+            Bitmap.createScaledBitmap(bmp, maxW, (bmp.height * (maxW.toFloat() / bmp.width)).roundToInt(), true)
+        } else bmp
+    }
+
+    private fun saveSkinFile(id: Int, bmp: Bitmap, round: Boolean) {
+        FileOutputStream(skinFile(id)).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        prefs.edit().putBoolean("pad${id}_askinround", round).apply()
+    }
+
+    private fun saveBgFile(bmp: Bitmap) {
+        FileOutputStream(bgFile()).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+    }
+
+    /** Puts a picture from the gallery / files on one pad. */
+    fun loadPadPicture(id: Int, uri: Uri) {
+        if (pads.getOrNull(id) == null) return
+        skinStatus = "Loading..."
+        scope.launch {
+            try {
+                val bytes = appCtx.contentResolver.openInputStream(uri)?.use { readLimited(it) }
+                    ?: throw IllegalArgumentException("Can't open that file")
+                val bmp = decodeSquare(bytes) ?: throw IllegalArgumentException("That file isn't a picture")
+                saveSkinFile(id, bmp, true)
+                withContext(Dispatchers.Main) {
+                    skins[id] = PadSkin(bmp.asImageBitmap(), true)
+                    skinStatus = "Picture set on ${pads[id].label}"
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { skinStatus = e.message ?: "Couldn't load that picture" }
+            }
+        }
+    }
+
+    fun togglePictureRound(id: Int, round: Boolean) {
+        val sk = skins[id] ?: return
+        skins[id] = PadSkin(sk.image, round)
+        prefs.edit().putBoolean("pad${id}_askinround", round).apply()
+    }
+
+    fun removePadPicture(id: Int) {
+        skins.remove(id)
+        try { skinFile(id).delete() } catch (e: Exception) { }
+        prefs.edit().remove("pad${id}_askinround").apply()
+    }
+
+    fun loadStageBackground(uri: Uri) {
+        skinStatus = "Loading..."
+        scope.launch {
+            try {
+                val bytes = appCtx.contentResolver.openInputStream(uri)?.use { readLimited(it) }
+                    ?: throw IllegalArgumentException("Can't open that file")
+                val bmp = decodeWide(bytes) ?: throw IllegalArgumentException("That file isn't a picture")
+                saveBgFile(bmp)
+                withContext(Dispatchers.Main) { stageBg = bmp.asImageBitmap(); skinStatus = "Background set" }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { skinStatus = e.message ?: "Couldn't load that picture" }
+            }
+        }
+    }
+
+    fun removeStageBackground() {
+        stageBg = null
+        try { bgFile().delete() } catch (e: Exception) { }
+    }
+
+    /** Every pad picture and the background go away; the painted look comes back. */
+    fun removeAllPictures() {
+        skins.keys.toList().forEach { removePadPicture(it) }
+        removeStageBackground()
+        skinStatus = ""
+    }
+
+    /** Which picture file(s) of a kit pack suit a pad type. Two entries = left / right variants. */
+    private fun packNames(type: PadType): List<String> = when (type) {
+        PadType.KICK -> listOf("kickl", "kickr")
+        PadType.SNARE -> listOf("snare")
+        PadType.LOW_SNARE -> listOf("tom1")
+        PadType.TOM, PadType.TOM_HIGH, PadType.TOM_MID, PadType.TOM_LOW -> listOf("tom2")
+        PadType.FLOOR_TOM -> listOf("floorl", "floorr")
+        PadType.CLOSED_HAT -> listOf("closehhl", "closehhr")
+        PadType.OPEN_HAT -> listOf("tom3") // in these packs the open hi-hat picture is stored as tom3
+        PadType.CRASH -> listOf("crashl", "crashr")
+        PadType.CRASH2 -> listOf("crashr", "crashl")
+        PadType.SPLASH -> listOf("crashm")
+        PadType.RIDE -> listOf("ride")
+        else -> emptyList()
+    }
+
+    /** Reads every usable picture out of a .realdrum kit (or a .zip holding one) into [out], keyed by lower-case file name. */
+    private fun readPack(input: InputStream, out: MutableMap<String, ByteArray>, depth: Int) {
+        ZipInputStream(input).use { zin ->
+            while (true) {
+                val e = zin.nextEntry ?: break
+                if (e.isDirectory) continue
+                val base = e.name.substringAfterLast('/').substringAfterLast('\\').lowercase()
+                when {
+                    (base.endsWith(".realdrum") || base.endsWith(".zip")) && depth < 2 ->
+                        readPack(ByteArrayInputStream(readLimited(zin)), out, depth + 1)
+                    (base.endsWith(".png") || base.endsWith(".jpg") || base.endsWith(".jpeg")) &&
+                        !base.contains("reflector") && !base.startsWith("thumbnail") && !base.startsWith("motion") ->
+                        out[base] = readLimited(zin)
+                }
+            }
+        }
+    }
+
+    /**
+     * Applies a Real Drum style kit (.realdrum, or a .zip containing one): one picture per drum / cymbal
+     * plus the background. Pictures go on matching pads by type; sounds in the pack are not used.
+     */
+    fun importKitPack(uri: Uri) {
+        skinStatus = "Importing..."
+        scope.launch {
+            try {
+                val files = HashMap<String, ByteArray>()
+                appCtx.contentResolver.openInputStream(uri)?.use { readPack(it, files, 0) }
+                    ?: throw IllegalArgumentException("Can't open that file")
+                if (files.isEmpty()) throw IllegalArgumentException("No pictures found in that file")
+
+                val seen = HashMap<PadType, Int>()
+                val newSkins = HashMap<Int, Bitmap>()
+                pads.toList().forEach { pad ->
+                    if (pad.hidden) return@forEach
+                    val names = packNames(pad.type)
+                    if (names.isEmpty()) return@forEach
+                    val n = seen.getOrDefault(pad.type, 0)
+                    seen[pad.type] = n + 1
+                    val bytes = files[names[n % names.size] + ".png"] ?: return@forEach
+                    val bmp = decodeSquare(bytes) ?: return@forEach
+                    saveSkinFile(pad.id, bmp, false)
+                    newSkins[pad.id] = bmp
+                }
+                val bgBytes = files["fundo2x.jpg"] ?: files["fundo.jpg"]
+                val bg = bgBytes?.let { decodeWide(it) }
+                if (bg != null) saveBgFile(bg)
+                if (newSkins.isEmpty() && bg == null) throw IllegalArgumentException("That kit has no pictures this app can use")
+
+                val name = (queryName(uri) ?: "kit").substringBeforeLast('.')
+                withContext(Dispatchers.Main) {
+                    newSkins.forEach { (id, bmp) ->
+                        skins[id] = PadSkin(bmp.asImageBitmap(), false)
+                        val p = pads[id]
+                        pads[id] = p.copy(showText = false) // the pictures already carry their own lettering
+                        saveLook(id)
+                    }
+                    if (bg != null) stageBg = bg.asImageBitmap()
+                    lookVersion++
+                    skinStatus = "Applied $name: ${newSkins.size} pads" + if (bg != null) " + background" else ""
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { skinStatus = e.message ?: "Couldn't import that kit" }
+            }
+        }
     }
 
     // ---------- custom WAV sounds ----------
