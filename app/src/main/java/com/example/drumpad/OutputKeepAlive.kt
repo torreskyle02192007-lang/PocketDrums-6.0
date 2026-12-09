@@ -65,7 +65,7 @@ class OutputKeepAlive(ctx: Context, private val onBluetoothChanged: (Boolean) ->
 
     private fun openStream() {
         if (thread != null) return
-        val t = Thread("bt-keepalive") {
+        val t = Thread(Runnable {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             val sr = 44100
             val track = try {
@@ -86,7 +86,7 @@ class OutputKeepAlive(ctx: Context, private val onBluetoothChanged: (Boolean) ->
                     .setBufferSizeInBytes(sr / 5 * 2)
                     .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
-            } catch (e: Exception) { return@Thread }
+            } catch (e: Exception) { return@Runnable }
             try {
                 track.play()
                 // +1/-1 LSB: inaudible, but never digital silence (some stacks suspend on silence).
@@ -99,7 +99,7 @@ class OutputKeepAlive(ctx: Context, private val onBluetoothChanged: (Boolean) ->
                 try { track.stop() } catch (e: Exception) { }
                 track.release()
             }
-        }
+        }, "bt-keepalive")
         thread = t
         t.start()
     }
