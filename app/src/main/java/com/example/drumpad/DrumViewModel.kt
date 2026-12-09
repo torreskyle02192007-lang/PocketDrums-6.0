@@ -190,7 +190,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
                 if (customSnapshot[it.id] != null) {
                     try { samples[it.id] = readSample(it.id) } catch (e: Exception) { }
                 }
-                engine.setSound(it.id, renderPad(it.id, snapshot[it.id]))
+                engine.setSound(it.id, renderPad(it.id, snapshot[it.id], it.type))
             }
         }
     }
@@ -396,9 +396,10 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
     /** Rebuilds the pad's sound from its current params, saves it and plays a preview. */
     fun commit(id: Int, preview: Boolean = true) {
         val p = params[id]
+        val type = pads[id].type
         saveParams(id, p)
         scope.launch {
-            engine.setSound(id, renderPad(id, p))
+            engine.setSound(id, renderPad(id, p, type))
             if (preview) fire(id)
         }
     }
@@ -541,7 +542,7 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
             .putFloat(k + "cx", cx).putFloat(k + "cy", cy).putFloat(k + "r", r).putBoolean(k + "on", true)
             .putInt("extra_count", id + 1 - DrumKit.DEFAULT_COUNT)
             .apply()
-        scope.launch { engine.setSound(id, renderPad(id, p)) }
+        scope.launch { engine.setSound(id, renderPad(id, p, type)) }
         return id
     }
 
@@ -611,10 +612,12 @@ class DrumViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- custom WAV sounds ----------
 
-    private fun renderPad(id: Int, p: SoundParams): ShortArray {
+    // [type] is passed in by callers that run on a background thread: the pads list can still be
+    // empty there while the screen is starting up, so it must not be read from that thread.
+    private fun renderPad(id: Int, p: SoundParams, type: PadType = pads[id].type): ShortArray {
         val sample = samples[id]
         return if (sample != null) DrumSynth.renderSample(sample, p)
-        else DrumSynth.render(pads[id].type, p)
+        else DrumSynth.render(type, p)
     }
 
     /** Loads a .wav picked by the user onto a pad. */
